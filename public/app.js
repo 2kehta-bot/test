@@ -18,7 +18,6 @@ const S = {
   ver: 0,
   sheet: null,
   trickFlash: null,
-  localBotTrain: null,
 };
 
 // ── Telegram init ───────────────────────────────────────────
@@ -182,7 +181,6 @@ function render() {
   } else {
     parts.push(table(g, f));
   }
-  parts.push(botPanel(f));
   if (S.sheet) parts.push(sheet(f));
   root.innerHTML = parts.join('');
   paintCards();
@@ -208,7 +206,7 @@ function lobby(f) {
   const others = f.players.filter((p) => p.id !== S.me);
   return `<div class="panel">
     <h3>Клуб</h3>
-    <p class="small muted" style="margin-top:-2px">За столом: вы, до двух друзей и <b style="color:#b9f3c9">${esc(f.bot.name)}</b> 🐐 — его можно надрочить до «Гранда».</p>
+    <p class="small muted" style="margin-top:-2px">За столом: вы, до двух друзей и <b style="color:#b9f3c9">${esc(f.bot.name)}</b> 🐐.</p>
     <h4 class="tiny muted" style="letter-spacing:.1em;text-transform:uppercase;margin:14px 0 6px">Кто в клубе</h4>
     <div class="row wrap" style="gap:6px">
       ${[S.me, ...others.map((o) => o.id)].map((id) => {
@@ -375,10 +373,11 @@ function table(g, f) {
   else if (g.dealResult && (g.phase === 'dealEnd' || g.phase === 'over')) out.push(resultBlock(g, f));
 
   // журнал
-  if (g.log && g.log.length) {
+  const gameLog = (g.log || []).filter((entry) => entry.kind !== 'brain' && entry.kind !== 'bot');
+  if (gameLog.length) {
     out.push(`<div class="panel">
       <h3>За столом</h3>
-      <div class="log">${[...g.log].reverse().map((l) => `<div class="${l.kind || ''}">${esc(l.text)}</div>`).join('')}</div>
+      <div class="log">${[...gameLog].reverse().map((l) => `<div class="${l.kind || ''}">${esc(l.text)}</div>`).join('')}</div>
     </div>`);
   }
   return out.join('');
@@ -439,46 +438,12 @@ function finalBlock(g, f) {
   </div>`;
 }
 
-function botPanel(f) {
-  const b = f.bot;
-  if (!b) return '';
-  return `<div class="panel">
-    <div class="botcard">
-      <div class="botface">${b.emoji}</div>
-      <div class="botmeta">
-        <div class="row" style="gap:6px"><b>${esc(b.name)}</b> <span class="tagpill">${b.emoji} ${esc(b.level)}</span></div>
-        <div class="hint">${esc(b.hint)}</div>
-        <div class="progress" style="margin-top:6px"><i style="width:${(b.progress * 100).toFixed(1)}%"></i></div>
-        <div class="tiny muted" style="margin-top:3px">${b.xp} XP${b.next ? ` · до «${esc(b.next.name)}» ${b.next.xp - b.xp} XP` : ' · максимум'} · сдач: ${b.deals} · побед: ${b.wins}</div>
-      </div>
-    </div>
-    <div class="brainbars">
-      ${Object.entries(b.brain).map(([k, v]) => `<div class="brainbar">${brainLabel(k)}<div class="track"><i style="width:${(v * 100).toFixed(0)}%"></i></div></div>`).join('')}
-    </div>
-    ${b.streak >= 2 ? `<div class="tiny" style="color:#8fd2ff;margin-top:6px">🔥 серия из ${b.streak} сдач без штрафа</div>` : ''}
-    <div class="row" style="margin-top:10px">
-      <button class="btn sm grow" data-act="botSheet">Надрочить 🧠</button>
-    </div>
-  </div>`;
-}
-
-function brainLabel(k) {
-  return {
-    greed: 'жадность',
-    trumpSave: 'бережёт козыри',
-    leadWidth: 'широкий заход',
-    dumpSafe: 'осторожный сброс',
-    comboEager: 'любит комбинации',
-  }[k] || k;
-}
-
 // ── шиты ────────────────────────────────────────────────────
 function sheet(f) {
   const kind = S.sheet;
   let content = '';
   if (kind === 'rules') content = rulesSheet();
   if (kind === 'admin') content = adminSheet(f);
-  if (kind === 'bot') content = botSheet(f);
   if (kind === 'start') content = startSheet(f);
   if (kind === 'invite') content = inviteSheet(f);
   return `<div class="overlay" data-act="closeSheet"><div class="sheet" onclick="event.stopPropagation()">${content}</div></div>`;
@@ -522,8 +487,6 @@ function rulesSheet() {
       <tr><td>Ни одного очка</td><td><b>6</b></td></tr>
     </table>
     <p>Партия до 12 штрафных. Кто набрал 12+ — проиграл. Банк делится: меньше штрафа → больше доля.</p>
-    <h4>Бот и его надрочка</h4>
-    <p>После каждой сдачи бот получает опыт и раз в 4 сдачи «тренируется»: прогоняет самосплэй, пробует новую черту характера и закрепляет её, если стало лучше. Чем больше играете — тем сильнее ${esc(localStorage.getItem('bz_bot') || 'Бруня')}.</p>
   </div>
   <button class="btn wide" style="margin-top:14px" data-act="closeSheet">Закрыть</button>`;
 }
@@ -554,38 +517,6 @@ function adminSheet(f) {
   </div>
   <p class="tiny muted" style="margin-top:10px">ID можно добавить и удалить на лету — деплой не нужен. Одноразовые ссылки для новичков: кнопка «Позвать» в лобби, ссылка сработает один раз.</p>
   <button class="btn wide" style="margin-top:12px" data-act="closeSheet">Закрыть</button>`;
-}
-
-function botSheet(f) {
-  const b = f.bot;
-  const mem = (b.memory || []).filter((m) => m.deals >= 2).slice(0, 6);
-  const learned = b.learned || [];
-  return `<h2>🧠 Надрочка ${esc(b.name)}</h2>
-  <div class="botcard" style="margin-bottom:12px">
-    <div class="botface">${b.emoji}</div>
-    <div class="botmeta">
-      <div class="lvl">${esc(b.level)}</div>
-      <div class="hint">${esc(b.hint)}</div>
-      <div class="progress" style="margin-top:6px"><i style="width:${(b.progress * 100).toFixed(1)}%"></i></div>
-      <div class="tiny muted" style="margin-top:4px">${b.xp} XP · сдач ${b.deals} · лучший штраф ${b.wins} раз по 0</div>
-    </div>
-  </div>
-  <h4>Характер</h4>
-  ${Object.entries(b.brain).map(([k, v]) => `<div style="margin-bottom:8px">
-    <div class="row tiny"><span class="muted">${brainLabel(k)}</span><div class="spacer"></div><span class="mono">${(v * 100).toFixed(0)}%</span></div>
-    <div class="progress"><i style="width:${(v * 100).toFixed(0)}%"></i></div>
-  </div>`).join('')}
-  <h4>Журнал обучения</h4>
-  ${learned.length ? learned.map((e) => `<div class="row small" style="padding:5px 0;border-bottom:1px solid rgba(255,255,255,.06)">
-     <span style="width:20px">${e.accepted ? '✅' : '↩️'}</span>
-     <span class="grow">${brainLabel(e.key)} ${e.sign > 0 ? '↑' : '↓'}</span>
-     <span class="tiny muted mono">${(e.before || 0).toFixed(2)} → ${(e.after || 0).toFixed(2)}</span>
-   </div>`).join('') : '<p class="small muted">Пока пусто. Сыграйте пару сдач.</p>'}
-  ${mem.length ? `<h4>Привычки соперников</h4>` + mem.map((m) => `<div class="row small" style="padding:5px 0;border-bottom:1px solid rgba(255,255,255,.06)">
-    <span class="grow">${esc(m.name)}</span>
-    <span class="tiny muted">сдач ${m.deals} · средн. ${(m.points / m.deals).toFixed(1)} очк.</span>
-  </div>`).join('') : ''}
-  <button class="btn wide" style="margin-top:14px" data-act="closeSheet">Закрыть</button>`;
 }
 
 function startSheet(f) {
@@ -678,8 +609,6 @@ async function onAction(act, el, ev) {
     case 'refresh': return api('state');
     case 'rules': S.sheet = 'rules'; return render();
     case 'admin': S.sheet = 'admin'; return render();
-    case 'botSheet': S.sheet = 'bot'; return render();
-    case 'openBot': S.sheet = 'bot'; return render();
     case 'startSheet':
       if (g) return toast('Сначала доиграйте партию');
       S.sheet = 'start';
