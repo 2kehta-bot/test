@@ -1,14 +1,16 @@
-# Настройки Cloudflare Worker «Карточный клуб»
-name = "durak-club"
+# Cloudflare Worker «Буркозёл-клуб»
+name = "burkozel-club"
 main = "src/worker.js"
 compatibility_date = "2025-06-01"
+compatibility_flags = ["nodejs_compat"]
 
-# Статика миниэппа (html, картинки карт)
+# Статика миниэппа (html, карты)
 [assets]
 directory = "./public"
 binding = "ASSETS"
+not_found_handling = "single-page-application"
 
-# Единый игровой «сервер» клуба
+# Единственный игровой сервер стола
 [[durable_objects.bindings]]
 name = "CLUB"
 class_name = "Club"
@@ -18,11 +20,12 @@ tag = "v1"
 new_sqlite_classes = ["Club"]
 
 [vars]
-# Администратор (видит звёздочку и может обнулять счёт)
+# Администратор клуба (видит ★ и может править список ID)
 ADMIN_ID = "212979539"
-# Белый список Telegram ID (через запятую). Остальным — «Данный карточный клуб является закрытым».
-ALLOWED_IDS = "699902591,709349967,5920385606,1854086653,633874043,402593920,166953556,221536306,7920635237,191362092,162570634,463830388,586730482,451668860,591755256,71535633,5217889074,425776513,429027333,227558936,462630407,5133203589,112698252,212979539,7352346391"
+# Белый список Telegram ID через запятую. Остальным — «клуб закрыт».
+ALLOWED_IDS = "258627024,734454018,212979539"
+BOT_NAME = "Бруня"
 
-# Секреты задаются командами (НЕ пишите их сюда):
+# Секреты (задаются командами, не здесь):
 #   npx wrangler secret put BOT_TOKEN
 #   npx wrangler secret put WEBHOOK_SECRET

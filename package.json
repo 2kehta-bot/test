@@ -1,17 +1,18 @@
 {
-  "name": "durak-club",
+  "name": "burkozel-club",
   "version": "1.0.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "test": "node test/sim.mjs"
+    "test": "node test/engine.mjs",
+    "cards": "node tools/make_cards.mjs"
   },
   "devDependencies": {
     "wrangler": "^4.0.0"
   },
-  "dependencies": {
-    "ws": "^8.23.2"
+  "engines": {
+    "node": ">=18"
   }
 }

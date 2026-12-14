@@ -1,0 +1,79 @@
+// Сквозной прогон партии через HTTP (для CI/ручной проверки).
+// Запуск: node test/flow.mjs [BASE_URL]
+const BASE = process.argv[2] || 'http://127.0.0.1:8787';
+const A = '258627024', B = '734454018', ADMIN = '212979539';
+const api = async (p, b) => (await (await fetch(BASE + p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) })).json());
+const frame = async (uid) => (await (await fetch(`${BASE}/api/frame?uid=${uid}`)).json()).frame;
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+const SUIT = c => c[0];
+let fails = 0;
+const check = (cond, msg) => { console.log(cond ? '✅' : '❌', msg); if (!cond) fails++; };
+
+const h = await (await fetch(BASE + '/health')).json();
+check(h.ok, 'сервер жив');
+
+await api('/api/admin', { uid: ADMIN, cmd: 'reset' });
+await api('/api/hello', { uid: A, name: 'Аня' });
+await api('/api/hello', { uid: B, name: 'Боря' });
+const st = await api('/api/start', { uid: A, seats: [{ id: A }, { id: B }] });
+check(st.ok && st.frame.game.n === 3, 'стол на 2 + бот');
+check(st.frame.game.seats[2].isBot, 'бот третьим');
+
+await api('/api/ready', { uid: A });
+await api('/api/ready', { uid: B });
+await sleep(300);
+let f = await frame(A);
+check(f.game.phase === 'play', 'после «Готов» начинается игра');
+
+let deals = 0;
+for (let d = 0; d < 8; d++) {
+  f = await frame(A);
+  let g = f.game;
+  if (!g || g.phase === 'over' || g.phase === 'dealEnd') break;
+  let guard = 0;
+  while (guard++ < 900) {
+    f = await frame(A); g = f.game;
+    if (g.phase === 'dealEnd' || g.phase === 'over') break;
+    if (g.phase !== 'play') { await sleep(120); continue; }
+    const seat = g.turn;
+    const info = g.seats[seat];
+    if (info.isBot) { await sleep(320); continue; }
+    const uid = info.id;
+    const g2 = (await frame(uid)).game;
+    const hand = g2.hands[g2.mySeat];
+    if (!g2.current) {
+      const suit = SUIT(hand[0]);
+      const r = await api('/api/lead', { uid, cards: hand.filter(c => SUIT(c) === suit).slice(0, 2) });
+      if (!r.ok) { console.log('  lead error:', r.error); break; }
+    } else {
+      const base = g2.current.best ? g2.current.best.cards : g2.current.lead.cards;
+      const need = Math.min(base.length, hand.length);
+      const variants = [];
+      const rec = (i, cur) => { if (i === need) return variants.push([...cur]); for (const c of hand) { if (cur.includes(c)) continue; cur.push(c); rec(i + 1, cur); cur.pop(); } };
+      rec(0, []);
+      let done = false;
+      for (const cards of variants) { const r = await api('/api/respond', { uid, cards, mode: 'beat' }); if (r.ok) { done = true; break; } }
+      if (!done) {
+        const r = await api('/api/respond', { uid, cards: hand.slice(0, need), mode: 'pass' });
+        if (!r.ok) { console.log('  pass error:', r.error); break; }
+      }
+    }
+  }
+  f = await frame(A); g = f.game;
+  if (g.phase === 'dealEnd') {
+    deals++;
+    const dr = g.dealResult;
+    const sumOk = dr.penalties.every(p => [0, 2, 4, 6].includes(p));
+    check(sumOk, `сдача ${g.deal}: штрафы ${JSON.stringify(dr.penalties)} очки ${JSON.stringify(dr.points)}`);
+    const r = await api('/api/next', { uid: A });
+    if (!r.ok) { console.log('  next error:', r.error); break; }
+  } else if (g.phase === 'over') {
+    check(!!g.final, 'партия завершена, есть финал');
+    break;
+  }
+}
+check(deals >= 1, `сыграно сдач: ${deals}`);
+f = await frame(A);
+check(f.bot.deals >= 1, `бот получил опыт: ${f.bot.xp} XP, сдач ${f.bot.deals}`);
+console.log(fails ? `\n${fails} проверок упало` : '\nВсё хорошо 🎉');
+process.exit(fails ? 1 : 0);

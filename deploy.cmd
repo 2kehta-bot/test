@@ -1,132 +1,87 @@
 @echo off
 setlocal enabledelayedexpansion
+chcp 65001 >nul
 cd /d "%~dp0"
+title Буркозёл-клуб: деплой
 
 echo ============================================================
-echo  Deploy Дурак-клуба на Cloudflare
-echo  Папка: %CD%
-echo  Этот deploy сам: вставит токен и секрет, деплоит,
-echo  настроит вебхук и кнопку «Играть».
+echo   Буркозёл-клуб — деплой на Cloudflare
+echo   Папка: %CD%
 echo ============================================================
 echo.
 
 set "LOG=deploy.log"
 set "WR=npx --yes wrangler"
 
-rem ── 1. Проверка Node.js / npm ───────────────────────────────
 where node >nul 2>nul
 if errorlevel 1 (
-  echo [ОШИБКА] Найдите Node.js ^(node.js^) и перезапустите.
+  echo [ОШИБКА] Не найден Node.js.
+  echo Поставьте LTS с https://nodejs.org и запустите deploy.cmd снова.
   goto :end
 )
-where npm >nul 2>nul
-if errorlevel 1 (
-  echo [ОШИБКА] Найдите npm и перезапустите.
-  goto :end
-)
+for /f "tokens=*" %%v in ('node -v') do set "NODEV=%%v"
+echo Node.js: !NODEV!
 
-rem ── 2. Установка зависимостей, если их нет ─────────────────
 if not exist "node_modules\wrangler" (
-  echo [0/5] Установка зависимостей ^(первый прогон, минута-две^)...
+  echo.
+  echo [1/4] Ставлю зависимости ^(первый прогон, 1-2 минуты^)...
   call npm install --no-audit --no-fund
   if errorlevel 1 (
-    echo [ОШИБКА] Не удалось install зависимости. Проверьте интернет и перезапустите.
+    echo [ОШИБКА] npm install не прошёл. Проверьте интернет.
     goto :end
   )
-  echo.
+) else (
+  echo [1/4] Зависимости уже стоят.
 )
 
-rem ── 3. Проверка авторизации на Cloudflare ──────────────────
-echo [1/5] Проверка авторизации на Cloudflare...
+echo.
+echo [2/4] Проверяю авторизацию Cloudflare...
 %WR% whoami >nul 2>nul
 if errorlevel 1 (
   echo.
-  echo [ОШИБКА] Не авторизованы в Cloudflare ^(КФ^).
+  echo   Вы ещё не вошли в Cloudflare. Выполните один раз:
   echo.
-  echo Сначала выполните один раз:
-  echo     npx wrangler login
-  echo ^(откроется браузер — войдите и нажмите Allow^).
+  echo       npx wrangler login
+  echo.
+  echo   Откроется браузер — войдите и нажмите Allow.
+  echo   Потом запустите deploy.cmd снова.
   echo.
   goto :end
 )
-for /f "tokens=*" %%A in ('%WR% whoami 2^>nul ^| findstr /i "account"') do echo      %%A
-echo.
+echo        авторизация OK
 
-rem ── 4. Токен и секрет (из аргументов или ввода) ─────────────
-set "TOKEN=%~1"
-set "SECRET=%~2"
-if not defined TOKEN (
-  set /p "TOKEN=Введите BOT_TOKEN: "
-)
-if "!TOKEN!"=="" (
-  echo [ОШИБКА] BOT_TOKEN не введён.
-  goto :end
-)
-if not defined SECRET (
-  set /p "SECRET=Введите WEBHOOK_SECRET ^(произвольное слово, запомните^): "
-)
-if "!SECRET!"=="" (
-  echo [ОШИБКА] WEBHOOK_SECRET не введён.
-  goto :end
-)
-
-rem ── 5. Запись секретов на Cloudflare ───────────────────────
-echo [2/5] Запись секретов на Cloudflare...
-echo(%TOKEN%| %WR% secret put BOT_TOKEN >nul 2>&1
-if errorlevel 1 (
-  echo [ОШИБКА] Не удалось записать BOT_TOKEN.
-  echo Проверьте токен и интернет. Полный вывод — в %LOG%.
-  goto :end
-)
-echo(%SECRET%| %WR% secret put WEBHOOK_SECRET >nul 2>&1
-if errorlevel 1 (
-  echo [ОШИБКА] Не удалось записать WEBHOOK_SECRET.
-  echo Используйте слово без специальных символов.
-  goto :end
-)
-echo      OK — BOT_TOKEN и WEBHOOK_SECRET записаны.
 echo.
-
-rem ── 6. Деплой ──────────────────────────────────────────────
-echo [3/5] Деплой на Cloudflare...
-echo.
+echo [3/4] Деплой...
 %WR% deploy > "%LOG%" 2>&1
 set "RC=!ERRORLEVEL!"
 type "%LOG%"
-echo.
 if not "!RC!"=="0" (
-  echo [ОШИБКА] Деплой завершился с кодом !RC!.
-  echo Полный вывод сохранён в файл: %LOG%
-  echo Откройте его, чтобы прочитать причину.
+  echo.
+  echo [ОШИБКА] Деплой упал, код !RC!. Подробности выше и в deploy.log
   goto :end
 )
-echo [4/5] Деплой выполнен.
-echo.
 
-rem ── 7. Вебхук + кнопка «Играть» ───────────────────────────
-set "SETUP_SECRET=%SECRET%"
-echo [5/5] Настройка вебхука и кнопки «Играть»...
-if exist "%~dp0setup.ps1" (
-  powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0setup.ps1"
-) else (
-  echo [предупреждение] setup.ps1 не найден. Введите вручную в браузере:
-  echo   https://durak-club.^(поддомен^).workers.dev/setup?key=!SECRET!
-)
 echo.
-
-rem ── Итог ────────────────────────────────────────────────────
+echo [4/4] Готово. Дальше:
+echo.
+echo   1^) Проверьте секреты ^(должны быть заданы^):
+echo        npx wrangler secret put BOT_TOKEN
+echo        npx wrangler secret put WEBHOOK_SECRET
+echo.
+echo   2^) Откройте страницу настройки ^(подставьте свой адрес и секрет^):
+echo        https://burkozel-club.ВАШ-ПОДДОМЕН.workers.dev/setup?key=ВАШ_СЕКРЕТ
+echo      Она подключит вебхук и кнопку «Играть».
+echo.
+echo   3^) В @BotFather: /mybots - бот - Bot Settings - Configure Mini App
+echo        - Enable Mini App - вставьте адрес игры с /app на конце.
+echo.
+echo   4^) Добавьте бота в группу и напишите: #буркозёл
+echo.
 echo ------------------------------------------------------------
-echo [ГОТОВО] Деплой и настройка вебхука завершены.
-echo.
-echo СЛЕДУЮЩЕЕ:
-echo   1. Возьмите miniAppUrl из вывода выше.
-echo   2. BotFather -^> ваш бот -^> Bot Settings -^> Configure Mini App -^>
-echo      Enable Mini App -^> вставьте miniAppUrl -^> Apply.
-echo   3. Обновите игру в Telegram: Ctrl+F5.
+echo   [ГОТОВО] Скопируйте адрес выше: он нужен на шагах 2 и 3.
 echo ------------------------------------------------------------
-
 :end
 echo.
-echo [Завершение] Нажмите Enter, чтобы закрыть окно...
+echo Нажмите Enter, чтобы закрыть окно...
 pause >nul
 endlocal

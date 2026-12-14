@@ -1,0 +1,2 @@
+# не отдавать служебное из public/
+__snapshot.html
