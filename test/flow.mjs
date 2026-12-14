@@ -1,6 +1,7 @@
 // Сквозной прогон партии через HTTP (для CI/ручной проверки).
 // Запуск: node test/flow.mjs [BASE_URL]
 const BASE = process.argv[2] || 'http://127.0.0.1:8787';
+const solo = process.argv.includes('--solo');
 const A = '258627024', B = '734454018', ADMIN = '212979539';
 const api = async (p, b) => (await (await fetch(BASE + p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) })).json());
 const frame = async (uid) => (await (await fetch(`${BASE}/api/frame?uid=${uid}`)).json()).frame;
@@ -15,12 +16,17 @@ check(h.ok, 'сервер жив');
 await api('/api/admin', { uid: ADMIN, cmd: 'reset' });
 await api('/api/hello', { uid: A, name: 'Аня' });
 await api('/api/hello', { uid: B, name: 'Боря' });
-const st = await api('/api/start', { uid: A, seats: [{ id: A }, { id: B }] });
-check(st.ok && st.frame.game.n === 3, 'стол на 2 + бот');
-check(st.frame.game.seats[2].isBot, 'бот третьим');
+const duplicate = await api('/api/start', { uid: A, seats: [{ id: A }, { id: A }] });
+check(!duplicate.ok, 'один человек не может занять два места');
+const withoutHost = await api('/api/start', { uid: A, seats: [{ id: B }] });
+check(!withoutHost.ok, 'создатель стола должен участвовать');
+const seats = solo ? [{ id: A }] : [{ id: A }, { id: B }];
+const st = await api('/api/start', { uid: A, seats });
+check(st.ok && st.frame.game.n === seats.length + 1, solo ? 'стол на человека и бота' : 'стол на 2 + бот');
+check(st.frame.game.seats.at(-1).isBot, 'бот за столом');
 
 await api('/api/ready', { uid: A });
-await api('/api/ready', { uid: B });
+if (!solo) await api('/api/ready', { uid: B });
 await sleep(300);
 let f = await frame(A);
 check(f.game.phase === 'play', 'после «Готов» начинается игра');

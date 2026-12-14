@@ -226,9 +226,7 @@ button:disabled { opacity: .45; cursor: default; }
   background: linear-gradient(180deg, #16382f, #0e2621);
   border: 1px solid var(--line); border-bottom: 0; border-radius: 20px 20px 0 0;
   padding: 16px 16px calc(18px + var(--safe-b));
-  animation: up .18s ease-out;
 }
-@keyframes up { from { transform: translateY(24px); opacity: .4; } }
 .sheet h2 { margin: 2px 0 10px; font-size: 17px; }
 .sheet h4 { margin: 14px 0 6px; font-size: 12px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
 .field { display: flex; gap: 8px; margin: 8px 0; }

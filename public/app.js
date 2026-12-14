@@ -75,10 +75,13 @@ async function api(action, body = {}) {
 
 function applyFrame(f) {
   if (!f) return;
+  // serverTime меняется на каждом опросе, даже если стол не изменился.
+  const comparable = ({ serverTime, ...rest }) => JSON.stringify(rest);
+  const unchanged = S.frame && comparable(S.frame) === comparable(f);
   S.frame = f;
   if (f.v) S.ver = f.v;
   if (f.bot && f.bot.name) localStorage.setItem('bz_bot', f.bot.name);
-  render();
+  if (!unchanged) render();
 }
 
 // ── SSE ─────────────────────────────────────────────────────
@@ -173,6 +176,13 @@ function render() {
     return;
   }
   if (f.denied) { showGate(f.denied); return; }
+  const oldSheet = root.querySelector?.('.sheet');
+  const sameSheet = oldSheet && oldSheet.dataset.kind === S.sheet;
+  const scrollTop = sameSheet ? oldSheet.scrollTop : 0;
+  const active = sameSheet && oldSheet.contains(document.activeElement) ? document.activeElement : null;
+  const activeId = active?.id;
+  const selection = activeId && typeof active.selectionStart === 'number' ? [active.selectionStart, active.selectionEnd] : null;
+  const values = sameSheet ? Array.from(oldSheet.querySelectorAll('input[id]'), el => [el.id, el.value]) : [];
   const g = f.game;
   const parts = [];
   parts.push(topbar(f));
@@ -183,6 +193,21 @@ function render() {
   }
   if (S.sheet) parts.push(sheet(f));
   root.innerHTML = parts.join('');
+  if (sameSheet) {
+    const newSheet = root.querySelector('.sheet');
+    if (newSheet) {
+      newSheet.scrollTop = scrollTop;
+      for (const [id, value] of values) {
+        const input = document.getElementById(id);
+        if (input && !input.readOnly) input.value = value;
+      }
+      const input = activeId && document.getElementById(activeId);
+      if (input) {
+        input.focus({ preventScroll: true });
+        if (selection && input.setSelectionRange) input.setSelectionRange(...selection);
+      }
+    }
+  }
   paintCards();
   bind();
   tickProgress();
@@ -218,7 +243,7 @@ function lobby(f) {
       <button class="btn primary grow" data-act="startSheet">Накрыть стол</button>
       <button class="btn ghost" data-act="invite">Позвать</button>
     </div>
-    <p class="tiny muted" style="margin:10px 0 0">Стол на 2 или 3 человек + бот. Сначала выбираем состав, потом раздаём.</p>
+    <p class="tiny muted" style="margin:10px 0 0">Играйте вдвоём с ботом или пригласите до двух друзей.</p>
   </div>`;
 }
 
@@ -446,13 +471,13 @@ function sheet(f) {
   if (kind === 'admin') content = adminSheet(f);
   if (kind === 'start') content = startSheet(f);
   if (kind === 'invite') content = inviteSheet(f);
-  return `<div class="overlay" data-act="closeSheet"><div class="sheet" onclick="event.stopPropagation()">${content}</div></div>`;
+  return `<div class="overlay" data-act="closeSheet"><div class="sheet" data-kind="${esc(kind)}" onclick="event.stopPropagation()">${content}</div></div>`;
 }
 
 function rulesSheet() {
   return `<h2>📖 Правила</h2>
   <div class="rules">
-    <p>Колода 36 листов, по 4 карты на игрока, вскрывается козырь. За столом 2–3 человека и бот ${esc(localStorage.getItem('bz_bot') || 'Бруня')} 🐐.</p>
+    <p>Колода 36 листов, по 4 карты на игрока, вскрывается козырь. За столом 1–3 человека и бот ${esc(localStorage.getItem('bz_bot') || 'Бруня')} 🐐.</p>
     <h4>Старшинство</h4>
     <table>
       <tr><th>Карта</th><th>Сила</th><th>Очки</th></tr>
@@ -523,16 +548,17 @@ function startSheet(f) {
   const others = f.players.filter((p) => p.id !== S.me);
   S.startSel = S.startSel && S.startSel.length ? S.startSel.filter((id) => f.players.some((p) => p.id === id)) : [];
   return `<h2>Накрыть стол</h2>
-  <p class="small muted" style="margin-top:-4px">Выберите 1–2 друзей. Третьим сядет ${esc(f.bot.name)} 🐐.</p>
+  <p class="small muted" style="margin-top:-4px">Можно играть вдвоём с ${esc(f.bot.name)} или выбрать до двух друзей.</p>
   <h4>Игроки</h4>
   <div class="seatopt sel"><div class="check">✓</div>${avatar({ name: myName(), photo: myPhoto() })}<div><b>${esc(myName())}</b><div class="tiny muted">вы · ${esc(S.me)}</div></div></div>
+  <div class="seatopt sel"><div class="check">✓</div><div class="avatar">🐐</div><div><b>${esc(f.bot.name)}</b><div class="tiny muted">бот · всегда за столом</div></div></div>
   ${others.length ? others.map((p) => {
     const sel = (S.startSel || []).includes(p.id);
     return `<div class="seatopt ${sel ? 'sel' : ''}" data-act="toggleSeat" data-id="${esc(p.id)}">
       <div class="check">${sel ? '✓' : ''}</div>${avatar(p)}
       <div><b>${esc(p.name)}</b><div class="tiny muted">${esc(p.id)} · ${p.online ? 'в клубе' : 'не открывал'}</div></div>
     </div>`;
-  }).join('') : `<p class="small muted">В клубе пока только вы. Позовите друга кнопкой «Позвать».</p>`}
+  }).join('') : `<p class="small muted">Можно начать вдвоём с ботом или позвать друга.</p>`}
   <h4>Стол</h4>
   <div class="switch"><span>4 конца (4 туза / 4 десятки)</span><div class="sw ${f.options.fourEnds ? 'on' : ''}" data-act="opt" data-opt="fourEnds"></div></div>
   <div class="switch"><span>Скидывать рубашкой вниз</span><div class="sw ${f.options.closedDump ? 'on' : ''}" data-act="opt" data-opt="closedDump"></div></div>
@@ -634,7 +660,6 @@ async function onAction(act, el, ev) {
     }
     case 'startGame': {
       const seats = [{ id: S.me }, ...(S.startSel || []).map((id) => ({ id }))];
-      if (seats.length < 2) return toast('Нужен хотя бы один друг за столом');
       S.sheet = null;
       S.selected = [];
       return api('start', { seats });

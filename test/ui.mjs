@@ -5,7 +5,9 @@ import vm from 'node:vm';
 
 const source = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8')
   .replace(/\nboot\(\);\s*$/, '\n');
-const root = { innerHTML: '' };
+let html = '';
+let renders = 0;
+const root = { get innerHTML() { return html; }, set innerHTML(value) { html = value; renders++; } };
 const context = vm.createContext({
   window: {},
   document: { getElementById: id => id === 'app' ? root : null, querySelectorAll: () => [] },
@@ -23,6 +25,15 @@ vm.runInContext(`
 assert.match(root.innerHTML, /Бруня/);
 assert.match(root.innerHTML, /Накрыть стол/);
 assert.doesNotMatch(root.innerHTML, /Надрочить|XP|Гранд|жадность|brainbar/i);
+const startHtml = vm.runInContext('startSheet({...S.frame, options: {}})', context);
+assert.match(startHtml, /бот · всегда за столом/);
+assert.match(startHtml, /Можно начать вдвоём с ботом/);
+assert.match(startHtml, /Раздать/);
+const prior = root.innerHTML;
+const rendersBeforePolling = renders;
+vm.runInContext('applyFrame({...S.frame, serverTime: 42})', context);
+assert.equal(root.innerHTML, prior);
+assert.equal(renders, rendersBeforePolling); // таймер сервера сам по себе не перерисовывает окно
 
 const tableHtml = vm.runInContext(`table({
   seats: [{ name: 'Бруня', isBot: true }], score: [0], mySeat: -1,

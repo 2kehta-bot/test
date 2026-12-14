@@ -177,8 +177,12 @@ export class Club {
     const p = this.player(uid);
     if (!p) return { error: 'Сначала зайдите в клуб' };
     const seats = m.seats;
-    if (!Array.isArray(seats) || seats.length < 2 || seats.length > 3) {
-      return { error: 'За стол садятся 2 или 3 игрока + бот' };
+    if (!Array.isArray(seats) || seats.length < 1 || seats.length > 3) {
+      return { error: 'За стол садятся от 1 до 3 человек и бот' };
+    }
+    const seatIds = seats.map((s) => String(s?.id || ''));
+    if (!seatIds.includes(uid) || new Set(seatIds).size !== seatIds.length) {
+      return { error: 'Выберите себя и разных игроков' };
     }
     for (const s of seats) {
       if (!this.player(String(s.id))) return { error: 'Кто-то из игроков не в клубе' };
@@ -201,7 +205,7 @@ export class Club {
     g.botName = this.data.bot.name;
     // свежая колода — свежий лог
     g.log = [];
-    logEvent(g, `Стол накрыт: ${seats.length} игрока + ${this.data.bot.name} 🐐.`);
+    logEvent(g, `Стол накрыт: ${seats.length} чел. + ${this.data.bot.name} 🐐.`);
     if (opts.closedDump) logEvent(g, 'Сброс — рубашкой вниз.');
     this.botComboStart(g);
     this.kickBotTimers();
