@@ -9,6 +9,8 @@ compatibility_flags = ["nodejs_compat"]
 directory = "./public"
 binding = "ASSETS"
 not_found_handling = "single-page-application"
+# Динамические маршруты должны обрабатываться Worker, а не SPA-страницей
+run_worker_first = ["/api/*", "/setup", "/tg/*", "/health"]
 
 # Единственный игровой сервер стола
 [[durable_objects.bindings]]

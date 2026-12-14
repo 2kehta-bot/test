@@ -62,6 +62,10 @@ async function setupPage(request, env) {
   const url = new URL(request.url);
   const key = url.searchParams.get('key') || '';
   const secret = env.WEBHOOK_SECRET || '';
+  // Без секрета и правильного ключа нельзя менять настройки Telegram.
+  if (!secret || key !== secret) {
+    return html('<h2>Доступ запрещён</h2><p>Проверьте WEBHOOK_SECRET и ключ в адресе.</p>', 403);
+  }
   const miniAppUrl = `${url.origin}/app`;
   const results = {};
   const base = `https://api.telegram.org/bot${env.BOT_TOKEN}`;
