@@ -2,6 +2,9 @@
 // Запуск: node test/flow.mjs [BASE_URL]
 const BASE = process.argv[2] || 'http://127.0.0.1:8787';
 const solo = process.argv.includes('--solo');
+const humansOnly = process.argv.includes('--humans');
+const threePlusBot = process.argv.includes('--three-bot');
+const threePeople = humansOnly || threePlusBot;
 const A = '258627024', B = '734454018', ADMIN = '212979539';
 // Использовать только на локальном сервере с вымышленным BOT_TOKEN.
 import { createHmac } from 'node:crypto';
@@ -33,23 +36,28 @@ check(h.ok, 'сервер жив');
 await api('/api/admin', { uid: ADMIN, cmd: 'reset' });
 await api('/api/hello', { uid: A, name: 'Аня' });
 await api('/api/hello', { uid: B, name: 'Боря' });
+if (threePeople) await api('/api/hello', { uid: ADMIN, name: 'Вера' });
 const duplicate = await api('/api/start', { uid: A, seats: [{ id: A }, { id: A }] });
 check(!duplicate.ok, 'один человек не может занять два места');
 const withoutHost = await api('/api/start', { uid: A, seats: [{ id: B }] });
 check(!withoutHost.ok, 'создатель стола должен участвовать');
-const seats = solo ? [{ id: A }] : [{ id: A }, { id: B }];
-const st = await api('/api/start', { uid: A, seats });
-check(st.ok && st.frame.game.n === seats.length + 1, solo ? 'стол на человека и бота' : 'стол на 2 + бот');
-check(st.frame.game.seats.at(-1).isBot, 'бот за столом');
+const seats = solo ? [{ id: A }] : threePeople ? [{ id: A }, { id: B }, { id: ADMIN }] : [{ id: A }, { id: B }];
+const st = await api('/api/start', threePeople
+  ? { uid: A, mode: 'online', withBot: !humansOnly }
+  : { uid: A, mode: solo ? 'bot' : 'online', withBot: true });
+check(st.ok && st.frame.game.n === seats.length + Number(!humansOnly), humansOnly ? 'стол на трёх людей без бота' : threePlusBot ? 'трое людей и бот' : solo ? 'стол на человека и бота' : 'стол на 2 + бот');
+check(st.frame.game.seats.some(s => s.isBot) === !humansOnly, humansOnly ? 'бота нет за столом' : 'бот за столом');
+check(st.frame.game.botSeat === (humansOnly ? null : st.frame.game.n - 1), 'место бота определено правильно');
+const competing = await api('/api/start', {uid: B, mode:'bot'});
+check(!competing.ok, 'нельзя перезаписать текущую партию');
 
-await api('/api/ready', { uid: A });
-if (!solo) await api('/api/ready', { uid: B });
+for (const player of seats) await api('/api/ready', { uid: player.id });
 await sleep(300);
 let f = await frame(A);
 check(f.game.phase === 'play', 'после «Готов» начинается игра');
 
 let deals = 0;
-for (let d = 0; d < 8; d++) {
+for (let d = 0; d < 30; d++) {
   f = await frame(A);
   let g = f.game;
   if (!g || g.phase === 'over' || g.phase === 'dealEnd') break;
@@ -97,6 +105,13 @@ for (let d = 0; d < 8; d++) {
 }
 check(deals >= 1, `сыграно сдач: ${deals}`);
 f = await frame(A);
-check(f.bot.deals >= 1, `бот получил опыт: ${f.bot.xp} XP, сдач ${f.bot.deals}`);
+check(f.game?.phase === 'over', 'партия дошла до финала');
+check(humansOnly ? f.bot.deals === 0 : f.bot.deals >= 1, humansOnly ? 'бот не обучался в партии без бота' : `бот получил опыт: ${f.bot.xp} XP, сдач ${f.bot.deals}`);
+if (f.game?.phase === 'over') {
+  const botDeals = f.bot.deals;
+  const fresh = await api('/api/start', {uid: A, mode: 'bot'});
+  check(fresh.ok && fresh.frame.game.score.every(score => score === 0), 'новая партия начинает счёт с нуля');
+  check(fresh.frame.bot.deals === botDeals, 'обучение бота сохранилось');
+}
 console.log(fails ? `\n${fails} проверок упало` : '\nВсё хорошо 🎉');
 process.exit(fails ? 1 : 0);

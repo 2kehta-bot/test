@@ -26,8 +26,17 @@ assert.match(root.innerHTML, /Бруня/);
 assert.match(root.innerHTML, /Накрыть стол/);
 assert.doesNotMatch(root.innerHTML, /Надрочить|XP|Гранд|жадность|brainbar/i);
 const startHtml = vm.runInContext('startSheet({...S.frame, options: {}})', context);
-assert.match(startHtml, /бот · всегда за столом/);
-assert.match(startHtml, /Можно начать вдвоём с ботом/);
+assert.match(startHtml, /С Бруней/);
+assert.match(startHtml, /Все онлайн/);
+assert.match(startHtml, /Вы и Бруня сыграете вдвоём/);
+vm.runInContext(`S.startMode = 'online'; S.startWithBot = false; S.frame.players = [
+  {id:'2', name:'Друг', online:true}, {id:'3',name:'Не в сети',online:false}
+]`, context);
+const onlineHtml = vm.runInContext('startSheet({...S.frame, options: {}})', context);
+assert.match(onlineHtml, /Друг/);
+assert.doesNotMatch(onlineHtml, /Не в сети/);
+assert.match(onlineHtml, /data-act="toggleBot"/);
+assert.match(onlineHtml, /Игроков: 2/);
 assert.match(startHtml, /Раздать/);
 const prior = root.innerHTML;
 const rendersBeforePolling = renders;
@@ -47,4 +56,20 @@ const tableHtml = vm.runInContext(`table({
 assert.match(tableHtml, /ИГРОВОЙ ХОД/);
 assert.doesNotMatch(tableHtml, /ОБУЧЕНИЕ СКРЫТО|XP СКРЫТО/);
 assert.doesNotMatch(vm.runInContext('rulesSheet()', context), /надроч|самосплэй/i);
+// Кнопка запуска передаёт режим и настройки, а не список устаревших игроков.
+vm.runInContext(`
+  S.frame.options = {fourEnds:true, closedDump:false};
+  S.startOptions = {fourEnds:false, closedDump:true};
+  S.startMode = 'online'; S.startWithBot = false;
+  globalThis.testAction = null;
+  api = async (action, body) => { globalThis.testAction = {action, body}; return {ok:true}; };
+  render = () => {};
+`, context);
+await vm.runInContext("onAction('startGame', {}, {})", context);
+const action = vm.runInContext('testAction', context);
+assert.equal(action.action, 'start');
+assert.equal(action.body.mode, 'online');
+assert.equal(action.body.withBot, false);
+assert.equal(action.body.fourEnds, false);
+assert.equal(action.body.closedDump, true);
 console.log('Проверки интерфейса пройдены');

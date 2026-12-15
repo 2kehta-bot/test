@@ -129,7 +129,10 @@ export class Club {
     if (!access.ok) return { denied: access.error };
 
     const p = this.player(uid);
-    if (p) p.lastSeen = Date.now();
+    if (p) {
+      p.lastSeen = Date.now();
+      this.data.lastSeen[uid] = p.lastSeen;
+    }
 
     switch (action) {
       case 'hello': return this.actHello(m, uid);
@@ -152,6 +155,11 @@ export class Club {
 
   player(uid) {
     return this.data.players.find((x) => x.id === uid) || null;
+  }
+
+  isOnline(uid) {
+    const p = this.player(uid);
+    return !!p && Date.now() - (this.data.lastSeen[uid] || p.lastSeen || 0) < 45_000;
   }
 
   // ── Действия ──────────────────────────────────────────────
@@ -182,36 +190,55 @@ export class Club {
   actStart(m, uid) {
     const p = this.player(uid);
     if (!p) return { error: 'Сначала зайдите в клуб' };
-    const seats = m.seats;
-    if (!Array.isArray(seats) || seats.length < 1 || seats.length > 3) {
-      return { error: 'За стол садятся от 1 до 3 человек и бот' };
+    if (this.data.game && !this.data.game.gameOver) {
+      return { error: 'Партия уже идёт. Сначала доиграйте её.' };
+    }
+    // Новый интерфейс собирает всех участников онлайн на сервере. Старые клиенты
+    // по-прежнему могут передавать список мест; бот у них включён по умолчанию.
+    const mode = m.mode;
+    let seats;
+    let withBot;
+    if (mode === 'bot') {
+      seats = [{ id: uid }];
+      withBot = true;
+    } else if (mode === 'online') {
+      withBot = m.withBot !== false;
+      seats = [p, ...this.data.players.filter((player) =>
+        player.id !== uid && this.checkAccess(player.id).ok && this.isOnline(player.id)
+      )].map((player) => ({ id: player.id }));
+    } else if (mode === undefined) {
+      seats = m.seats;
+      withBot = m.withBot !== false;
+    } else return { error: 'Неизвестный режим игры' };
+    if (!Array.isArray(seats) || seats.length < 1 || seats.length > 3 || seats.length + Number(withBot) < 2) {
+      return { error: 'Нужно от двух до четырёх участников: позовите друга или добавьте бота.' };
     }
     const seatIds = seats.map((s) => String(s?.id || ''));
     if (!seatIds.includes(uid) || new Set(seatIds).size !== seatIds.length) {
       return { error: 'Выберите себя и разных игроков' };
     }
     for (const s of seats) {
-      if (!this.player(String(s.id))) return { error: 'Кто-то из игроков не в клубе' };
+      if (!this.player(String(s.id)) || !this.checkAccess(s.id).ok) return { error: 'Кто-то из игроков не в клубе' };
     }
     const opts = {
-      fourEnds: m.fourEnds !== false,
-      closedDump: !!m.closedDump,
-      combosEnabled: m.combosEnabled !== false,
+      fourEnds: m.fourEnds === undefined ? this.data.options.fourEnds : m.fourEnds !== false,
+      closedDump: m.closedDump === undefined ? this.data.options.closedDump : !!m.closedDump,
+      combosEnabled: m.combosEnabled === undefined ? this.data.options.combosEnabled : m.combosEnabled !== false,
     };
     const players = seats.map((s) => {
       const pl = this.player(String(s.id));
       return { id: pl.id, name: pl.name, isBot: false, photo: pl.photo || '' };
     });
-    players.push({ id: 'bot', name: this.data.bot.name, isBot: true, photo: '' });
+    if (withBot) players.push({ id: 'bot', name: this.data.bot.name, isBot: true, photo: '' });
     this.data.options = opts;
     this.data.game = createGame(players, opts);
     const g = this.data.game;
-    g.botSeat = players.length - 1;
+    g.botSeat = withBot ? players.length - 1 : null;
     g.hostId = uid;
     g.botName = this.data.bot.name;
     // свежая колода — свежий лог
     g.log = [];
-    logEvent(g, `Стол накрыт: ${seats.length} чел. + ${this.data.bot.name} 🐐.`);
+    logEvent(g, `Стол накрыт: ${seats.length} чел.${withBot ? ` + ${this.data.bot.name} 🐐` : ''}.`);
     if (opts.closedDump) logEvent(g, 'Сброс — рубашкой вниз.');
     this.botComboStart(g);
     this.kickBotTimers();
@@ -373,8 +400,8 @@ export class Club {
   /** бот в окне комбинаций: решает сразу, люди получают 8 секунд */
   botComboStart(g) {
     if (!g || g.phase !== 'combos') return;
-    const botSeat = g.n - 1;
-    if (!g.seats[botSeat] || !g.seats[botSeat].isBot) return;
+    const botSeat = g.seats.findIndex((seat) => seat.isBot);
+    if (botSeat < 0) return;
     // бот объявляет свою комбинацию (если есть и он этого хочет)
     const kind = botCombo(g, botSeat, { brain: { ...DEFAULT_BRAIN, ...this.data.bot.brain } });
     if (kind) declareCombo(g, botSeat, kind);
@@ -383,8 +410,8 @@ export class Club {
   handleDealEnd(g) {
     if (!g.dealResult || g.dealResult.trained) return;
     g.dealResult.trained = true;
-    const botSeat = g.n - 1;
-    if (!g.seats[botSeat] || !g.seats[botSeat].isBot) return;
+    const botSeat = g.seats.findIndex((seat) => seat.isBot);
+    if (botSeat < 0) return;
     const penalty = g.dealResult.penalties[botSeat];
     const points = g.dealResult.points[botSeat];
     const out = observeDeal(this.data.bot, penalty, points);
@@ -491,6 +518,10 @@ export class Club {
   }
 
   async tick() {
+    return this.serial(() => this.tickLocked());
+  }
+
+  async tickLocked() {
     await this.load();
     const g = this.data.game;
     if (!g) return;
@@ -565,10 +596,10 @@ export class Club {
   frame(viewerId) {
     const g = this.data.game;
     const viewerSeat = g ? this.seatOf(g, viewerId) : -1;
-    const botSeat = g ? g.n - 1 : null;
-    const players = this.data.players.map((p) => ({
-      id: p.id, name: p.name, photo: p.photo,
-      online: Date.now() - (this.data.lastSeen[p.id] || p.lastSeen || 0) < 2 * 60 * 1000,
+    const botIndex = g ? g.seats.findIndex((seat) => seat.isBot) : -1;
+    const botSeat = botIndex >= 0 ? botIndex : null;
+    const players = this.data.players.filter((p) => this.checkAccess(p.id).ok).map((p) => ({
+      id: p.id, name: p.name, photo: p.photo, online: this.isOnline(p.id),
     }));
     return {
       v: this.data.version,
@@ -592,7 +623,7 @@ export class Club {
             comboDeadline: g.comboDeadline || 0,
             seats: g.seats.map((s, i) => ({
               id: s.id, name: s.name, isBot: s.isBot, photo: s.photo || '',
-              online: s.isBot || Date.now() - (this.data.lastSeen[s.id] || 0) < 2 * 60 * 1000,
+              online: s.isBot || this.isOnline(s.id),
             })),
             dealResult: g.dealResult,
           }
@@ -626,6 +657,7 @@ export class Club {
 
   async handleFrame(url) {
     const uid = url.searchParams.get('uid') || '';
+    this.data.lastSeen[uid] = Date.now();
     return new Response(JSON.stringify({ ok: true, frame: this.frame(uid) }), {
       headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
     });

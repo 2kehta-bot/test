@@ -19,6 +19,9 @@ const S = {
   ver: 0,
   sheet: null,
   trickFlash: null,
+  startMode: 'bot',
+  startWithBot: true,
+  startOptions: null,
 };
 
 // ── Telegram init ───────────────────────────────────────────
@@ -69,6 +72,10 @@ function applyFrame(f) {
   // serverTime меняется на каждом опросе, даже если стол не изменился.
   const comparable = ({ serverTime, ...rest }) => JSON.stringify(rest);
   const unchanged = S.frame && comparable(S.frame) === comparable(f);
+  if (S.sheet === 'start' && f.game && !f.game.gameOver && (!S.frame?.game || S.frame.game.gameOver)) {
+    S.sheet = null;
+    S.selected = [];
+  }
   S.frame = f;
   if (f.v) S.ver = f.v;
   if (f.bot && f.bot.name) localStorage.setItem('bz_bot', f.bot.name);
@@ -250,19 +257,19 @@ function lobby(f) {
   const others = f.players.filter((p) => p.id !== S.me);
   return `<div class="panel">
     <h3>Клуб</h3>
-    <p class="small muted" style="margin-top:-2px">За столом: вы, до двух друзей и <b style="color:#b9f3c9">${esc(f.bot.name)}</b> 🐐.</p>
+    <p class="small muted" style="margin-top:-2px">Играйте с <b style="color:#b9f3c9">${esc(f.bot.name)}</b> 🐐 или со всеми друзьями онлайн — с ботом или без.</p>
     <h4 class="tiny muted" style="letter-spacing:.1em;text-transform:uppercase;margin:14px 0 6px">Кто в клубе</h4>
     <div class="row wrap" style="gap:6px">
       ${[S.me, ...others.map((o) => o.id)].map((id) => {
         const p = id === S.me ? { id: S.me, name: myName(), photo: myPhoto() } : others.find((o) => o.id === id) || { id, name: id };
-        return `<span class="tagpill" style="padding:5px 9px;font-size:12px">${avatar(p)} ${esc(p.name)}${id === S.me ? ' (вы)' : ''}</span>`;
+        return `<span class="tagpill" style="padding:5px 9px;font-size:12px">${avatar(p)} ${esc(p.name)}${id === S.me ? ' (вы)' : p.online ? ' · онлайн' : ' · не в сети'}</span>`;
       }).join('')}
     </div>
     <div class="row" style="margin-top:16px">
       <button class="btn primary grow" data-act="startSheet">Накрыть стол</button>
       <button class="btn ghost" data-act="invite">Позвать</button>
     </div>
-    <p class="tiny muted" style="margin:10px 0 0">Играйте вдвоём с ботом или пригласите до двух друзей.</p>
+    <p class="tiny muted" style="margin:10px 0 0">Для игры с друзьями каждый должен открыть клуб в Telegram.</p>
   </div>`;
 }
 
@@ -496,7 +503,7 @@ function sheet(f) {
 function rulesSheet() {
   return `<h2>📖 Правила</h2>
   <div class="rules">
-    <p>Колода 36 листов, по 4 карты на игрока, вскрывается козырь. За столом 1–3 человека и бот ${esc(localStorage.getItem('bz_bot') || 'Бруня')} 🐐.</p>
+    <p>Колода 36 листов, по 4 карты на игрока, вскрывается козырь. За столом 2–4 игрока: люди и, по желанию, бот ${esc(localStorage.getItem('bz_bot') || 'Бруня')} 🐐.</p>
     <h4>Старшинство</h4>
     <table>
       <tr><th>Карта</th><th>Сила</th><th>Очки</th></tr>
@@ -564,26 +571,30 @@ function adminSheet(f) {
 }
 
 function startSheet(f) {
-  const others = f.players.filter((p) => p.id !== S.me);
-  S.startSel = S.startSel && S.startSel.length ? S.startSel.filter((id) => f.players.some((p) => p.id === id)) : [];
-  return `<h2>Накрыть стол</h2>
-  <p class="small muted" style="margin-top:-4px">Можно играть вдвоём с ${esc(f.bot.name)} или выбрать до двух друзей.</p>
-  <h4>Игроки</h4>
-  <div class="seatopt sel"><div class="check">✓</div>${avatar({ name: myName(), photo: myPhoto() })}<div><b>${esc(myName())}</b><div class="tiny muted">вы · ${esc(S.me)}</div></div></div>
-  <div class="seatopt sel"><div class="check">✓</div><div class="avatar">🐐</div><div><b>${esc(f.bot.name)}</b><div class="tiny muted">бот · всегда за столом</div></div></div>
-  ${others.length ? others.map((p) => {
-    const sel = (S.startSel || []).includes(p.id);
-    return `<div class="seatopt ${sel ? 'sel' : ''}" data-act="toggleSeat" data-id="${esc(p.id)}">
-      <div class="check">${sel ? '✓' : ''}</div>${avatar(p)}
-      <div><b>${esc(p.name)}</b><div class="tiny muted">${esc(p.id)} · ${p.online ? 'в клубе' : 'не открывал'}</div></div>
-    </div>`;
-  }).join('') : `<p class="small muted">Можно начать вдвоём с ботом или позвать друга.</p>`}
-  <h4>Стол</h4>
-  <div class="switch"><span>4 конца (4 туза / 4 десятки)</span><div class="sw ${f.options.fourEnds ? 'on' : ''}" data-act="opt" data-opt="fourEnds"></div></div>
-  <div class="switch"><span>Скидывать рубашкой вниз</span><div class="sw ${f.options.closedDump ? 'on' : ''}" data-act="opt" data-opt="closedDump"></div></div>
+  const others = f.players.filter((p) => p.id !== S.me && p.online);
+  const withFriends = S.startMode === 'online';
+  const opts = S.startOptions || f.options;
+  const count = 1 + (withFriends ? others.length : 0) + (withFriends ? Number(S.startWithBot) : 1);
+  return `<h2>Новая партия</h2>
+  <p class="small muted">Выберите, с кем играть. Счёт новой партии начнётся с нуля.</p>
+  <div class="row wrap" style="gap:8px;margin:12px 0">
+    <button class="btn ${!withFriends ? 'primary' : ''} grow" data-act="modeBot" aria-pressed="${!withFriends}">С Бруней</button>
+    <button class="btn ${withFriends ? 'primary' : ''} grow" data-act="modeOnline" aria-pressed="${withFriends}">Все онлайн</button>
+  </div>
+  <h4>За столом</h4>
+  <div class="seatopt sel"><div class="check">✓</div>${avatar({ name: myName(), photo: myPhoto() })}<div><b>${esc(myName())}</b><div class="tiny muted">вы</div></div></div>
+  ${withFriends ? others.map((p) => `<div class="seatopt sel"><div class="check">✓</div>${avatar(p)}<div><b>${esc(p.name)}</b><div class="tiny muted">онлайн</div></div></div>`).join('') : ''}
+  <div class="seatopt ${!withFriends || S.startWithBot ? 'sel' : ''}" ${withFriends ? 'data-act="toggleBot" role="button"' : ''}>
+    <div class="check">${!withFriends || S.startWithBot ? '✓' : ''}</div><div class="avatar">🐐</div><div><b>${esc(f.bot.name)}</b><div class="tiny muted">${withFriends ? 'нажмите, чтобы добавить или убрать' : 'бот'}</div></div>
+  </div>
+  ${withFriends && !others.length ? '<p class="small muted">Пока никого нет онлайн. Попросите друзей открыть игру в Telegram.</p>' : ''}
+  <p class="tiny muted">Игроков: ${count}. ${count < 2 ? 'Нужны хотя бы двое: включите бота или позовите друга.' : count > 4 ? 'Максимум четыре участника за столом.' : withFriends ? 'В этот стол попадут все, кто онлайн в момент раздачи.' : 'Вы и Бруня сыграете вдвоём.'}</p>
+  <h4>Настройки</h4>
+  <div class="switch"><span>4 конца (4 туза / 4 десятки)</span><div class="sw ${opts.fourEnds ? 'on' : ''}" data-act="opt" data-opt="fourEnds"></div></div>
+  <div class="switch"><span>Скидывать рубашкой вниз</span><div class="sw ${opts.closedDump ? 'on' : ''}" data-act="opt" data-opt="closedDump"></div></div>
   <div class="row" style="margin-top:14px">
     <button class="btn ghost" data-act="closeSheet">Отмена</button>
-    <button class="btn primary grow" data-act="startGame">Раздать</button>
+    <button class="btn primary grow" data-act="startGame" ${count < 2 || count > 4 || S.busy ? 'disabled' : ''}>Раздать</button>
   </div>`;
 }
 
@@ -655,34 +666,31 @@ async function onAction(act, el, ev) {
     case 'admin': S.sheet = 'admin'; return render();
     case 'startSheet':
       if (g) return toast('Сначала доиграйте партию');
+      S.startMode = 'bot'; S.startWithBot = true; S.startOptions = { ...f.options };
       S.sheet = 'start';
       return render();
     case 'invite': S.sheet = 'invite'; return render();
     case 'closeSheet': S.sheet = null; S.selected = []; return render();
-    case 'toggleSeat': {
-      const id = el.dataset.id;
-      S.startSel = S.startSel || [];
-      const i = S.startSel.indexOf(id);
-      if (i >= 0) S.startSel.splice(i, 1);
-      else {
-        if (S.startSel.length >= 2) return toast('Максимум два друга');
-        S.startSel.push(id);
-      }
-      return render();
-    }
+    case 'modeBot': S.startMode = 'bot'; return render();
+    case 'modeOnline': S.startMode = 'online'; return render();
+    case 'toggleBot': S.startWithBot = !S.startWithBot; return render();
     case 'opt': {
       const key = el.dataset.opt;
-      const cur = !!f.options[key];
-      const r = await api('options', { [key]: !cur });
-      return r;
+      if (!['fourEnds', 'closedDump'].includes(key)) return;
+      S.startOptions = { ...(S.startOptions || f.options), [key]: !(S.startOptions || f.options)[key] };
+      return render();
     }
     case 'startGame': {
-      const seats = [{ id: S.me }, ...(S.startSel || []).map((id) => ({ id }))];
-      S.sheet = null;
-      S.selected = [];
-      return api('start', { seats });
+      if (S.busy) return;
+      S.busy = true;
+      try {
+        const r = await api('start', { mode: S.startMode, withBot: S.startWithBot, ...(S.startOptions || f.options) });
+        if (r.ok) { S.sheet = null; S.selected = []; render(); }
+        return r;
+      } finally { S.busy = false; }
     }
     case 'newTable':
+      S.startMode = 'bot'; S.startWithBot = true; S.startOptions = { ...f.options };
       S.sheet = 'start';
       return render();
     case 'lead': {

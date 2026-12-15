@@ -45,7 +45,7 @@ export async function handleTelegram(request, env) {
               `Твой ID: <code>${uid}</code>\n` +
               `Тебя зовут: <b>${escapeHtml(name)}</b>\n\n` +
               `Жми кнопку — и за стол. Играй с друзьями и ботом ${escapeHtml(env.BOT_NAME || 'Бруня')} 🐐.\n\n` +
-              `<i>Игра на 1–3 человек и бота. Правила — в самой игре.</i>`,
+              `<i>От 2 до 4 игроков: друзья и, по желанию, бот. Правила — в самой игре.</i>`,
             parse_mode: 'HTML',
             reply_markup: {
               inline_keyboard: [[{ text: '🃏 Открыть клуб', web_app: { url: appUrl + (payload ? `?inv=${encodeURIComponent(payload)}` : '') } }]],
