@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────
-//  Telegram: вебхук, /start, /burkozel, /help, invite-ссылки
+//  Telegram: вебхук, /start, /козёл, /kozel, /burkozel, /help
 // ─────────────────────────────────────────────────────────────
 
 export async function handleTelegram(request, env) {
@@ -22,6 +22,9 @@ export async function handleTelegram(request, env) {
     }).then((r) => r.json()).catch(() => null);
 
   const appUrl = `${url.origin}/app`;
+  // Кнопки web_app допускаются только в личном чате с ботом. Для групп
+  // используем обычную ссылку на главное Mini App в Telegram.
+  const miniAppLink = 'https://t.me/Brunkozel_bot?startapp';
 
   try {
     const msg = update.message;
@@ -61,14 +64,22 @@ export async function handleTelegram(request, env) {
         return new Response('ok');
       }
 
-      if (/^#?(буркоз[её]л|burkozel|бура)/i.test(text) || /^\/burkozel/i.test(text)) {
+      // Кириллица не поддерживается Telegram как зарегистрированная команда,
+      // поэтому /козёл приходит как обычное сообщение при отключённом privacy mode.
+      const groupCommand = text.match(/^\/(коз[её]л|kozel)(?:@([a-z0-9_]+))?(?:\s|$)/i);
+      const mentionedOtherBot = groupCommand?.[2] && groupCommand[2].toLowerCase() !== 'brunkozel_bot';
+      const legacyCall = /^#?(буркоз[её]л|burkozel|бура)/i.test(text) || /^\/burkozel(?:@brunkozel_bot)?(?:\s|$)/i.test(text);
+      if (!mentionedOtherBot && (groupCommand || legacyCall)) {
+        const group = msg.chat.type === 'group' || msg.chat.type === 'supergroup';
+        const button = group
+          ? { text: '🃏 Открыть игру', url: miniAppLink }
+          : { text: '🃏 Открыть игру', web_app: { url: appUrl } };
         await api('sendMessage', {
           chat_id: chatId,
+          ...(msg.message_thread_id ? { message_thread_id: msg.message_thread_id } : {}),
           text: `🃏 <b>${escapeHtml(name)}</b> зовёт за стол в буркозла!`,
           parse_mode: 'HTML',
-          reply_markup: {
-            inline_keyboard: [[{ text: '🃏 Сыграем?', web_app: { url: appUrl } }]],
-          },
+          reply_markup: { inline_keyboard: [[button]] },
         });
         return new Response('ok');
       }

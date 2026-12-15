@@ -20,6 +20,9 @@ npx wrangler deploy
 И в @BotFather: `/mybots` → бот → **Bot Settings** → **Configure Mini App** →
 **Enable Mini App** → `https://burkozel-club.<поддомен>.workers.dev/app`.
 
+В группе напишите `/козёл` или `/kozel` — бот пришлёт кнопку запуска игры.
+Для кириллического варианта выключите Privacy Mode через BotFather (`/setprivacy` → Disable), затем при необходимости удалите бота из группы и добавьте заново. Кнопка запуска требует включённого главного Mini App.
+
 Полная инструкция со всеми тонкостями — **[ИНСТРУКЦИЯ.md](ИНСТРУКЦИЯ.md)**.
 
 ## Что умеет

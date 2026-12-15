@@ -136,6 +136,7 @@ async function setupPage(request, env) {
         commands: [
           { command: 'start', description: 'Открыть клуб' },
           { command: 'burkozel', description: 'Позвать всех за стол' },
+          { command: 'kozel', description: 'Открыть игру в группе' },
           { command: 'help', description: 'Правила' },
         ],
       }),
