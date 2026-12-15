@@ -3,8 +3,25 @@
 const BASE = process.argv[2] || 'http://127.0.0.1:8787';
 const solo = process.argv.includes('--solo');
 const A = '258627024', B = '734454018', ADMIN = '212979539';
-const api = async (p, b) => (await (await fetch(BASE + p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) })).json());
-const frame = async (uid) => (await (await fetch(`${BASE}/api/frame?uid=${uid}`)).json()).frame;
+// Использовать только на локальном сервере с вымышленным BOT_TOKEN.
+import { createHmac } from 'node:crypto';
+const token = process.env.TEST_BOT_TOKEN;
+if (!token) throw new Error('Укажите TEST_BOT_TOKEN для локального тестового сервера');
+const cookies = new Map();
+async function cookieFor(uid) {
+  if (cookies.has(uid)) return cookies.get(uid);
+  const fields = { auth_date: String(Math.floor(Date.now() / 1000)), user: JSON.stringify({ id: Number(uid), first_name: 'Тест' }) };
+  const check = Object.entries(fields).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([k,v]) => `${k}=${v}`).join('\n');
+  const secret = createHmac('sha256', 'WebAppData').update(token).digest();
+  const hash = createHmac('sha256', secret).update(check).digest('hex');
+  const r = await fetch(BASE + '/api/auth', { method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({initData: new URLSearchParams({...fields, hash}).toString()}) });
+  if (!r.ok) throw new Error('Ошибка тестовой авторизации: ' + r.status);
+  const cookie = (await r.json()).session;
+  cookies.set(uid, cookie);
+  return cookie;
+}
+const api = async (p, b) => (await (await fetch(BASE + p, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${await cookieFor(b.uid)}` }, body: JSON.stringify(b) })).json());
+const frame = async (uid) => (await (await fetch(`${BASE}/api/frame`, {headers: {authorization: `Bearer ${await cookieFor(uid)}`}})).json()).frame;
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const SUIT = c => c[0];
 let fails = 0;

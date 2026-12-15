@@ -8,6 +8,7 @@
 
 import { Club } from './club.js';
 import { handleTelegram } from './telegram.js';
+import { verifyTelegram, createSession, verifySession } from './auth.js';
 
 export { Club };
 
@@ -16,11 +17,38 @@ export default {
     const url = new URL(request.url);
 
     try {
-      if (url.pathname === '/api/frame' || url.pathname === '/api/stream') {
-        return clubStub(env, 'main').fetch(request);
-      }
       if (url.pathname.startsWith('/api/')) {
-        return clubStub(env, 'main').fetch(request);
+        // Браузерные POST-запросы не принимаем с чужих сайтов.
+        const origin = request.headers.get('origin');
+        if (origin && origin !== url.origin) return json({ ok: false, error: 'Неверный источник запроса' }, 403);
+        if (url.pathname === '/api/auth') {
+          if (request.method !== 'POST') return json({ ok: false, error: 'Требуется POST' }, 405);
+          let data;
+          try { data = await request.json(); } catch { return json({ ok: false, error: 'Неверный запрос' }, 400); }
+          const user = await verifyTelegram(data?.initData, env.BOT_TOKEN);
+          if (!user) return json({ ok: false, error: 'Откройте игру через Telegram: не удалось подтвердить аккаунт.' }, 401);
+          const session = await createSession(user.id, env.BOT_TOKEN);
+          return json({ ok: true, uid: user.id, session: session.value });
+        }
+        const bearer = request.headers.get('authorization') || '';
+        const session = await verifySession(bearer.startsWith('Bearer ') ? bearer.slice(7) : '', env.BOT_TOKEN);
+        if (!session) return json({ ok: false, error: 'Сессия закончилась. Заново откройте игру в Telegram.' }, 401);
+        const isRead = url.pathname === '/api/frame' || url.pathname === '/api/stream';
+        if (request.method !== (isRead ? 'GET' : 'POST')) return json({ ok: false, error: 'Неверный метод' }, 405);
+        // ID всегда берётся из проверенной сессии, а не из запроса клиента.
+        url.searchParams.set('uid', session.uid);
+        const headers = new Headers(request.headers);
+        headers.set('x-club-session-expires', String(session.exp));
+        let body;
+        if (request.method === 'POST') {
+          let input;
+          try { input = await request.json(); } catch { return json({ ok: false, error: 'Неверный запрос' }, 400); }
+          if (!input || typeof input !== 'object' || Array.isArray(input)) return json({ ok: false, error: 'Неверный запрос' }, 400);
+          body = JSON.stringify({ ...input, uid: session.uid });
+          headers.set('content-type', 'application/json');
+          headers.delete('content-length');
+        }
+        return clubStub(env, 'main').fetch(new Request(url, { method: request.method, headers, body, signal: request.signal }));
       }
       if (url.pathname === '/setup') {
         return setupPage(request, env);

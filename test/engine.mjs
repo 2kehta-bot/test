@@ -1,7 +1,7 @@
 // Юнит-тесты движка + проверка всех правил подсчёта.
 import {
   createGame, lead, respond, leadOptions, beatOptions, findCombos, finalStanding,
-  handPoints, resolveCombos, declareCombo, nextDeal, SCORE_LIMIT, startDeal,
+  handPoints, resolveCombos, declareCombo, nextDeal, SCORE_LIMIT, startDeal, publicGame,
 } from '../src/game.js';
 import { cardFromId, cardId, cardPoints, cardStrength, beats, makeDeck } from '../src/cards.js';
 import { trainStep, evaluateBrain, DEFAULT_BRAIN, levelFor, observeDeal } from '../src/bot.js';
@@ -31,6 +31,23 @@ ok(findCombos(h(['C10','D10','H10','S10']), 'C').some(c=>c.kind==='fourEnds'), '
 ok(findCombos(h(['C6','C7','C8','C9']), 'S').some(c=>c.kind==='molodka'), 'Молодка: 4 трефы');
 ok(!findCombos(h(['C6','C7','C8','C9']), 'S', {fourEnds:false}).some(c=>c.kind==='fourEnds'), '4 конца отключаемы');
 ok(!findCombos(h(['SA','S10','SK','SQ']), 'S', {combosEnabled:false}).length, 'комбинации отключаемы');
+
+// На новой сдаче не остаются старые дедлайны хода и комбинаций.
+const timerGame = createGame([{ id:'1', name:'А' }, { id:'2', name:'Б' }]);
+timerGame.comboDeadline = 123;
+timerGame.moveDeadline = 456;
+timerGame.moveDeadlineFor = 'old';
+startDeal(timerGame);
+ok(timerGame.comboDeadline === 0 && timerGame.moveDeadline === 0 && timerGame.moveDeadlineFor === null, 'таймеры сбрасываются на новой сдаче');
+
+// Наблюдателю и другим игрокам не раскрываются закрытые карты.
+const privateGame = createGame([{ id:'1', name:'А' }, { id:'2', name:'Б' }]);
+privateGame.current = { lead:{seat:0,cards:h(['S6'])}, best:null, need:1,
+  order:[{seat:0,cards:h(['S6']),beat:true}, {seat:1,cards:h(['HA']),beat:false,hidden:true}] };
+privateGame.lastTrick = {winner:0,points:0,closed:1,cards:[{seat:1,cards:['HA'],hidden:true}]};
+const observerView = publicGame(privateGame, -1);
+ok(observerView.hands.every(hand => hand === null), 'наблюдатель не видит чужие руки');
+ok(observerView.current.order[1].cards[0] === null && observerView.lastTrick.cards[0].cards[0] === null, 'закрытый сброс не раскрывается в API');
 
 // подсчёт штрафов
 const mk = (pts) => {

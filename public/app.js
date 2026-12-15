@@ -11,6 +11,7 @@ const COMBO_NAME = { bura: 'Бура', fourEnds: '4 конца', moskva: 'Мос
 
 const S = {
   me: null,
+  auth: null,
   frame: null,
   selected: [],
   busy: false,
@@ -33,20 +34,6 @@ function tgInit() {
   }
 }
 
-function myId() {
-  const u = tg && tg.initDataUnsafe && tg.initDataUnsafe.user;
-  if (u && u.id) return String(u.id);
-  // локальный запуск: id из URL (?uid=) или сохранённый
-  const q = new URLSearchParams(location.search);
-  if (q.get('uid')) return q.get('uid');
-  let saved = localStorage.getItem('bz_uid');
-  if (!saved) {
-    saved = prompt('Telegram не открылся. Введите ваш Telegram ID (цифры):', '212979539') || '212979539';
-    localStorage.setItem('bz_uid', saved.trim());
-  }
-  return saved.trim();
-}
-
 function myName() {
   const u = tg && tg.initDataUnsafe && tg.initDataUnsafe.user;
   if (u) return [u.first_name, u.last_name].filter(Boolean).join(' ') || u.username || 'Игрок';
@@ -62,13 +49,17 @@ function myPhoto() {
 async function api(action, body = {}) {
   const r = await fetch(`/api/${action}`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${S.auth}` },
     body: JSON.stringify({ uid: S.me, ...body }),
   });
   let j;
   try { j = await r.json(); } catch { j = { ok: false, error: 'Сеть' }; }
   if (j.frame) applyFrame(j.frame);
-  if (!j.ok && j.error) toast(j.error);
+  if (r.status === 401) {
+    if (S.es) S.es.abort();
+    S.auth = null;
+    showGate(j.error || 'Откройте игру заново через Telegram.');
+  } else if (!j.ok && j.error) toast(j.error);
   if (j.denied) showGate(j.denied);
   return j;
 }
@@ -86,26 +77,54 @@ function applyFrame(f) {
 
 // ── SSE ─────────────────────────────────────────────────────
 function connect() {
-  if (S.es) { try { S.es.close(); } catch {} }
-  const es = new EventSource(`/api/stream?uid=${encodeURIComponent(S.me)}`);
-  S.es = es;
-  es.onmessage = (e) => {
-    let d;
-    try { d = JSON.parse(e.data); } catch { return; }
-    if (d.init && d.frame) { applyFrame(d.frame); return; }
-    if (d.ping && d.frame) { applyFrame(d.frame); return; }
-    if (d.state === 'changed' && d.v !== S.ver) {
-      // подтягиваем свой кадр (с приватной рукой)
-      fetch(`/api/frame?uid=${encodeURIComponent(S.me)}`)
-        .then((r) => r.json())
-        .then((x) => { if (x.frame) applyFrame(x.frame); })
-        .catch(() => {});
+  if (S.es) S.es.abort();
+  if (!S.auth) return;
+  const controller = new AbortController();
+  S.es = controller;
+  (async () => {
+    try {
+      const response = await fetch('/api/stream', {
+        headers: { authorization: `Bearer ${S.auth}` }, signal: controller.signal,
+      });
+      if (!response.ok) {
+        let result = {};
+        try { result = await response.json(); } catch {}
+        if (response.status === 401 || response.status === 403) {
+          S.auth = null;
+          showGate(result.denied || result.error || 'Доступ закрыт.');
+          return;
+        }
+        throw new Error('Ошибка потока');
+      }
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      while (!controller.signal.aborted) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+        let end;
+        while ((end = buffer.indexOf('\n\n')) !== -1) {
+          const event = buffer.slice(0, end);
+          buffer = buffer.slice(end + 2);
+          const data = event.split('\n').filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()).join('\n');
+          if (!data) continue;
+          let d;
+          try { d = JSON.parse(data); } catch { continue; }
+          if ((d.init || d.ping) && d.frame) applyFrame(d.frame);
+          else if (d.state === 'changed' && d.v !== S.ver) {
+            fetch('/api/frame', { headers: { authorization: `Bearer ${S.auth}` } })
+              .then(r => r.json())
+              .then(x => { if (x.frame) applyFrame(x.frame); else if (x.denied || x.error) showGate(x.denied || x.error); })
+              .catch(() => {});
+          }
+        }
+      }
+    } catch (e) {
+      if (controller.signal.aborted) return;
     }
-  };
-  es.onerror = () => {
-    try { es.close(); } catch {}
-    setTimeout(connect, 2500);
-  };
+    if (!controller.signal.aborted && S.auth) setTimeout(connect, 2500);
+  })();
 }
 
 // ── утилиты ─────────────────────────────────────────────────
@@ -124,7 +143,7 @@ function showGate(text) {
     <div style="font-size:40px">🔒</div>
     <h2>Клуб закрыт</h2>
     <p class="muted">${esc(text)}</p>
-    <p class="tiny muted">Ваш ID: <code>${esc(S.me)}</code></p>
+    ${S.me ? `<p class="tiny muted">Ваш ID: <code>${esc(S.me)}</code></p>` : ''}
     ${S.frame && S.frame.isAdmin ? `<button class="btn primary" onclick="window.__openAdmin()">Открыть админку</button>` : ''}
   </div>`;
   el.classList.remove('hidden');
@@ -529,7 +548,7 @@ function adminSheet(f) {
       ${(f.players.find((p) => p.id === id) || {}).name ? `<span class="tagpill">${esc(f.players.find((p) => p.id === id).name)}</span>` : ''}
       <div class="spacer"></div>
       <button class="btn sm danger" data-act="adminDel" data-id="${esc(id)}">✕</button>
-    </div>`).join('') || '<p class="small muted">Список пуст — клуб открыт для всех… но мы вас пустим только по ID.</p>'}
+    </div>`).join('') || '<p class="small muted">Список пуст — вход закрыт.</p>'}
   </div>
   <h4 style="color:var(--muted);font-size:12px;letter-spacing:.1em;text-transform:uppercase;margin:14px 0 6px">Бот</h4>
   <div class="field">
@@ -540,7 +559,7 @@ function adminSheet(f) {
     <button class="btn sm danger" data-act="resetBot">Обнулить бота</button>
     <button class="btn sm danger" data-act="resetClub">Сбросить клуб</button>
   </div>
-  <p class="tiny muted" style="margin-top:10px">ID можно добавить и удалить на лету — деплой не нужен. Одноразовые ссылки для новичков: кнопка «Позвать» в лобби, ссылка сработает один раз.</p>
+  <p class="tiny muted" style="margin-top:10px">ID можно добавить и удалить на лету — деплой не нужен. Доступ есть только у людей из списка.</p>
   <button class="btn wide" style="margin-top:12px" data-act="closeSheet">Закрыть</button>`;
 }
 
@@ -569,13 +588,12 @@ function startSheet(f) {
 }
 
 function inviteSheet(f) {
-  const base = tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param ? null : null;
-  const url = `${location.origin}/app?inv=${encodeURIComponent(S.me)}`;
+  const url = 'https://t.me/Brunkozel_bot?startapp';
   return `<h2>Позвать за стол</h2>
-  <p class="small muted">Отправьте ссылку другу в Telegram. Одноразовая — впустит одного человека один раз.</p>
+  <p class="small muted">Отправьте ссылку другу в Telegram. Войти смогут только люди из списка доступа.</p>
   <div class="field"><input id="invUrl" type="text" readonly value="${esc(url)}"><button class="btn primary sm" data-act="copyInv">Копировать</button></div>
   <button class="btn wide" style="margin-top:8px" data-act="shareInv">Поделиться в Telegram</button>
-  <p class="tiny muted" style="margin-top:10px">Ссылка одноразовая: второй человек по ней уже не войдёт.</p>
+  <p class="tiny muted" style="margin-top:10px">Если друга нет в списке, администратор должен добавить его ID.</p>
   <button class="btn wide ghost" style="margin-top:10px" data-act="closeSheet">Закрыть</button>`;
 }
 
@@ -720,7 +738,7 @@ async function onAction(act, el, ev) {
       return;
     }
     case 'shareInv': {
-      const url = `${location.origin}/app?inv=${encodeURIComponent(S.me)}`;
+      const url = 'https://t.me/Brunkozel_bot?startapp';
       const text = `Сыграем в буркозла? 🃏🐐`;
       if (tg && tg.openTelegramLink) {
         tg.openTelegramLink(`https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(text)}`);
@@ -755,28 +773,43 @@ setInterval(tickProgress, 200);
 // ── старт ───────────────────────────────────────────────────
 async function boot() {
   tgInit();
-  S.me = myId();
-  const q = new URLSearchParams(location.search);
-  const inv = q.get('inv');
-  const botName = localStorage.getItem('bz_bot');
-
-  await api('hello', { name: myName(), photo: myPhoto() });
-  if (S.frame && S.frame.denied) {
-    // попробуем одноразовую ссылку
-    if (inv) {
-      const r = await api('claim', { link: inv });
-      if (r.ok) {
-        await api('hello', { name: myName(), photo: myPhoto() });
-      }
-    }
+  if (!tg || !tg.initData) {
+    showGate('Откройте игру через кнопку бота в Telegram. Вход по введённому ID отключён.');
+    return;
   }
+  let auth;
+  try {
+    const response = await fetch('/api/auth', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ initData: tg.initData }),
+    });
+    auth = await response.json();
+  } catch {
+    showGate('Не удалось подключиться. Попробуйте открыть игру снова.');
+    return;
+  }
+  if (!auth.ok || !auth.uid || !auth.session) {
+    showGate(auth.error || 'Не удалось подтвердить аккаунт Telegram.');
+    return;
+  }
+  S.me = String(auth.uid);
+  S.auth = auth.session;
+
+  const hello = await api('hello', { name: myName(), photo: myPhoto() });
+  if (hello.denied) {
+    // Недопущенный аккаунт не может обращаться к состоянию клуба.
+    return;
+  }
+  if (!hello.ok) return;
   connect();
   // периодическое обновление на случай потери SSE
   const pull = async () => {
     try {
-      const r = await fetch(`/api/frame?uid=${encodeURIComponent(S.me)}`);
+      if (!S.auth) return;
+      const r = await fetch('/api/frame', { headers: { authorization: `Bearer ${S.auth}` } });
       const j = await r.json();
       if (j.frame && j.frame.v >= S.ver) applyFrame(j.frame);
+      if (j.denied || j.error) showGate(j.denied || j.error);
       if (j.frame && j.frame.denied) showGate(j.frame.denied);
     } catch {}
   };

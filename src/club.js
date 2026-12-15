@@ -69,8 +69,14 @@ export class Club {
     const url = new URL(request.url);
     await this.load();
 
-    if (url.pathname === '/api/stream') return this.handleStream(request);
-    if (url.pathname === '/api/frame') return this.handleFrame(url);
+    if (url.pathname === '/api/stream' || url.pathname === '/api/frame') {
+      const access = this.checkAccess(url.searchParams.get('uid'));
+      if (!access.ok) return new Response(JSON.stringify({ ok: false, denied: access.error }), {
+        status: 403, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+      });
+      if (url.pathname === '/api/stream') return this.handleStream(request);
+      return this.handleFrame(url);
+    }
 
     let body = {};
     if (request.method === 'POST') {
@@ -82,7 +88,7 @@ export class Club {
     const action = url.pathname.replace('/api/', '');
     try {
       const out = await this.serial(() => this.handleAction(action, msg));
-      const ok = !out || !out.error;
+      const ok = !out || (!out.error && !out.denied);
       return new Response(JSON.stringify({ ok, ...out }), {
         headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
       });
@@ -109,7 +115,7 @@ export class Club {
     const uid = String(id || '');
     if (!uid) return { ok: false, error: 'Нет ID' };
     const list = this.allowedIds();
-    if (!list.length) return { ok: true, uid };
+    if (!list.length) return { ok: false, error: 'Список доступа пуст. Обратитесь к администратору.' };
     if (list.includes(uid)) return { ok: true, uid };
     // одноразовые ссылки
     if (this.data.usedIds.includes(uid)) return { ok: false, error: 'Ссылка одноразовая — уже использована' };
@@ -577,7 +583,7 @@ export class Club {
       mine: this.allowedIds().includes(String(viewerId)),
       game: g
         ? {
-            ...publicGame(g, viewerSeat >= 0 ? viewerSeat : null),
+            ...publicGame(g, viewerSeat),
             mySeat: viewerSeat,
             botSeat,
             hostId: g.hostId,
@@ -588,7 +594,6 @@ export class Club {
               id: s.id, name: s.name, isBot: s.isBot, photo: s.photo || '',
               online: s.isBot || Date.now() - (this.data.lastSeen[s.id] || 0) < 2 * 60 * 1000,
             })),
-            lastTrick: g.lastTrick,
             dealResult: g.dealResult,
           }
         : null,
@@ -609,7 +614,13 @@ export class Club {
     const msg = { v: this.data.version, state: 'changed' };
     const payload = encoder.encode(`data: ${JSON.stringify(msg)}\n\n`);
     for (const s of this.streams) {
-      try { s.ctrl.enqueue(payload); } catch { this.streams.delete(s); }
+      if (!this.checkAccess(s.uid).ok || Date.now() >= s.expires) {
+        clearInterval(s.ping);
+        try { s.ctrl.close(); } catch {}
+        this.streams.delete(s);
+        continue;
+      }
+      try { s.ctrl.enqueue(payload); } catch { clearInterval(s.ping); this.streams.delete(s); }
     }
   }
 
@@ -623,18 +634,22 @@ export class Club {
   async handleStream(request) {
     const url = new URL(request.url);
     const uid = url.searchParams.get('uid') || '';
+    const expires = Number(request.headers.get('x-club-session-expires')) * 1000;
     this.data.lastSeen[uid] = Date.now();
     this.save().catch(() => {});
     const self = this;
     let entry;
     const stream = new ReadableStream({
       start: (c) => {
-        entry = { ctrl: c, ping: null };
+        entry = { ctrl: c, ping: null, uid, expires };
         self.streams.add(entry);
         c.enqueue(encoder.encode('retry: 2500\n\n'));
         c.enqueue(encoder.encode(`data: ${JSON.stringify({ init: true, frame: self.frame(uid) })}\n\n`));
         entry.ping = setInterval(() => {
           try {
+            if (!self.checkAccess(uid).ok || Date.now() >= expires) {
+              clearInterval(entry.ping); self.streams.delete(entry); c.close(); return;
+            }
             c.enqueue(encoder.encode(`data: ${JSON.stringify({ ping: Date.now(), frame: self.frame(uid) })}\n\n`));
             self.data.lastSeen[uid] = Date.now();
           } catch {

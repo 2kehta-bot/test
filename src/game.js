@@ -139,6 +139,10 @@ export function startDeal(g, rng = Math.random) {
   g.combos = [];
   g.comboReady = new Array(n).fill(false);
   g.comboEndsAt = Date.now() + 10000;
+  // Каждой сдаче нужны новые таймеры, а не истёкшие от предыдущей.
+  g.comboDeadline = 0;
+  g.moveDeadline = 0;
+  g.moveDeadlineFor = null;
   // сдающий ротируется каждую сдачу
   g.starter = (g.dealer + 1) % n;
   g.turn = g.starter;
@@ -580,11 +584,14 @@ export function publicGame(g, viewerSeat) {
           best: g.current.best ? { seat: g.current.best.seat, cards: g.current.best.cards.map(cardId) } : null,
           need: g.current.need,
           order: g.current.order.map((s) => ({
-            seat: s.seat, cards: s.cards.map(cardId), beat: s.beat, hidden: !!s.hidden,
+            seat: s.seat, cards: s.hidden && !showHands && !full ? s.cards.map(() => null) : s.cards.map(cardId), beat: s.beat, hidden: !!s.hidden,
           })),
         }
       : null,
-    lastTrick: g.lastTrick,
+    lastTrick: g.lastTrick ? {
+      ...g.lastTrick,
+      cards: g.lastTrick.cards.map((step) => ({ ...step, cards: step.hidden && !showHands && !full ? step.cards.map(() => null) : step.cards })),
+    } : null,
     combos: (g.combos || []).map((c) => ({ seat: c.seat, kind: c.kind, cards: c.cards })),
     comboReady: (g.comboReady || []).slice(),
     comboEndsAt: g.comboEndsAt,
