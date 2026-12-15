@@ -724,7 +724,7 @@ async function onAction(act, el, ev) {
       return api('admin', { cmd: 'renameBot', name: v });
     }
     case 'resetBot': {
-      if (!confirm('Обнулить надрочку бота?')) return;
+      if (!confirm('Обнулить обучение бота?')) return;
       return api('admin', { cmd: 'resetBot' });
     }
     case 'resetClub': {
