@@ -72,10 +72,8 @@ function applyFrame(f) {
   // serverTime меняется на каждом опросе, даже если стол не изменился.
   const comparable = ({ serverTime, ...rest }) => JSON.stringify(rest);
   const unchanged = S.frame && comparable(S.frame) === comparable(f);
-  if (S.sheet === 'start' && f.game && !f.game.gameOver && (!S.frame?.game || S.frame.game.gameOver)) {
-    S.sheet = null;
-    S.selected = [];
-  }
+  if (S.frame?.room?.id !== f.room?.id) { S.sheet = null; S.selected = []; }
+  else if (S.sheet === 'start' && f.game && !f.game.gameOver && (!S.frame?.game || S.frame.game.gameOver)) { S.sheet = null; S.selected = []; }
   S.frame = f;
   if (f.v) S.ver = f.v;
   if (f.bot && f.bot.name) localStorage.setItem('bz_bot', f.bot.name);
@@ -83,56 +81,8 @@ function applyFrame(f) {
 }
 
 // ── SSE ─────────────────────────────────────────────────────
-function connect() {
-  if (S.es) S.es.abort();
-  if (!S.auth) return;
-  const controller = new AbortController();
-  S.es = controller;
-  (async () => {
-    try {
-      const response = await fetch('/api/stream', {
-        headers: { authorization: `Bearer ${S.auth}` }, signal: controller.signal,
-      });
-      if (!response.ok) {
-        let result = {};
-        try { result = await response.json(); } catch {}
-        if (response.status === 401 || response.status === 403) {
-          S.auth = null;
-          showGate(result.denied || result.error || 'Доступ закрыт.');
-          return;
-        }
-        throw new Error('Ошибка потока');
-      }
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-      while (!controller.signal.aborted) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
-        let end;
-        while ((end = buffer.indexOf('\n\n')) !== -1) {
-          const event = buffer.slice(0, end);
-          buffer = buffer.slice(end + 2);
-          const data = event.split('\n').filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()).join('\n');
-          if (!data) continue;
-          let d;
-          try { d = JSON.parse(data); } catch { continue; }
-          if ((d.init || d.ping) && d.frame) applyFrame(d.frame);
-          else if (d.state === 'changed' && d.v !== S.ver) {
-            fetch('/api/frame', { headers: { authorization: `Bearer ${S.auth}` } })
-              .then(r => r.json())
-              .then(x => { if (x.frame) applyFrame(x.frame); else if (x.denied || x.error) showGate(x.denied || x.error); })
-              .catch(() => {});
-          }
-        }
-      }
-    } catch (e) {
-      if (controller.signal.aborted) return;
-    }
-    if (!controller.signal.aborted && S.auth) setTimeout(connect, 2500);
-  })();
-}
+// Состояние комнат синхронизируется через периодический запрос /api/frame.
+function connect() {}
 
 // ── утилиты ─────────────────────────────────────────────────
 let toastT = null;
@@ -212,11 +162,8 @@ function render() {
   const g = f.game;
   const parts = [];
   parts.push(topbar(f));
-  if (!g) {
-    parts.push(lobby(f));
-  } else {
-    parts.push(table(g, f));
-  }
+  if (!f.room) parts.push(lobby(f));
+  else { parts.push(roomPanel(f)); if (g) parts.push(table(g, f)); }
   if (S.sheet) parts.push(sheet(f));
   root.innerHTML = parts.join('');
   if (sameSheet) {
@@ -254,22 +201,32 @@ function topbar(f) {
 }
 
 function lobby(f) {
-  const others = f.players.filter((p) => p.id !== S.me);
-  return `<div class="panel">
-    <h3>Клуб</h3>
-    <p class="small muted" style="margin-top:-2px">Играйте с <b style="color:#b9f3c9">${esc(f.bot.name)}</b> 🐐 или со всеми друзьями онлайн — с ботом или без.</p>
-    <h4 class="tiny muted" style="letter-spacing:.1em;text-transform:uppercase;margin:14px 0 6px">Кто в клубе</h4>
-    <div class="row wrap" style="gap:6px">
-      ${[S.me, ...others.map((o) => o.id)].map((id) => {
-        const p = id === S.me ? { id: S.me, name: myName(), photo: myPhoto() } : others.find((o) => o.id === id) || { id, name: id };
-        return `<span class="tagpill" style="padding:5px 9px;font-size:12px">${avatar(p)} ${esc(p.name)}${id === S.me ? ' (вы)' : p.online ? ' · онлайн' : ' · не в сети'}</span>`;
-      }).join('')}
-    </div>
-    <div class="row" style="margin-top:16px">
-      <button class="btn primary grow" data-act="startSheet">Накрыть стол</button>
-      <button class="btn ghost" data-act="invite">Позвать</button>
-    </div>
-    <p class="tiny muted" style="margin:10px 0 0">Для игры с друзьями каждый должен открыть клуб в Telegram.</p>
+  const rooms = f.rooms || [];
+  return `<div class="panel"><h3>Комнаты</h3>
+    <p class="small muted">Войдите в комнату или создайте свою. Доступ — только для участников клуба.</p>
+    ${rooms.length ? rooms.map(r => `<div class="seatopt" style="justify-content:space-between;gap:8px">
+      <div class="grow"><b>Комната ${esc(r.ownerName)}</b><div class="tiny muted">${r.members.length ? r.members.map(p=>esc(p.name)).join(', ') : 'Ожидает игроков'}${r.botEnabled ? ' · 🐐 Бруня' : ''} · ${r.phase === 'playing' ? 'идёт партия' : r.phase === 'over' ? 'партия завершена' : 'ожидание'} · партий: ${r.games}</div></div>
+      <button class="btn sm" data-act="joinRoom" data-id="${esc(r.id)}">Войти</button></div>`).join('') : '<p class="small muted">Пока нет комнат. Создайте первую!</p>'}
+    <div class="row wrap" style="margin-top:14px"><button class="btn primary grow" data-act="createBotRoom">Создать с Бруней</button><button class="btn grow" data-act="createWaitingRoom">Создать комнату</button></div>
+    <p class="tiny muted">Пустая комната ждёт друзей; отправить приглашение можно внутри.</p>
+  </div>`;
+}
+
+function roomPanel(f) {
+  const r=f.room, g=f.game;
+  const host=r.owner===S.me;
+  const history=(r.history || []).slice().reverse();
+  return `<div class="panel"><div class="row"><h3 class="grow">Комната ${esc(r.ownerName)}</h3><button class="btn sm" data-act="leaveRoom">Выйти</button></div>
+    <p class="small muted">${r.members.map(p=>esc(p.name)).join(', ') || 'Ожидает игроков'}${r.botEnabled ? ' · 🐐 Бруня' : ''}</p>
+    ${g && !g.gameOver && g.mySeat < 0 ? '<p class="small">Вы наблюдатель. В следующей партии вы сядете за стол без разрешения создателя.</p>' : ''}
+    ${g && !g.gameOver && (g.seats.some(s=>s.isBot) !== r.botEnabled) ? '<p class="tiny muted">Состав Бруни изменится со следующей партии.</p>' : ''}
+    <div class="row wrap" style="gap:6px">${host ? `<button class="btn sm" data-act="toggleRoomBot">${r.botEnabled ? 'Убрать Бруню' : 'Добавить Бруню'}</button><button class="btn sm danger" data-act="deleteRoom">Удалить комнату</button>` : ''}
+    <button class="btn sm" data-act="invite">Позвать</button>
+    ${!g || g.gameOver ? '<button class="btn primary sm grow" data-act="roomStart">Начать партию</button>' : ''}</div>
+    ${!g ? '<p class="tiny muted">Ожидание. Нужно минимум два участника, включая Бруню.</p>' : ''}
+    ${host ? `<div class="row wrap" style="gap:6px;margin-top:10px"><button class="btn sm" data-act="roomFour">4 конца: ${r.options?.fourEnds ? 'вкл' : 'выкл'}</button><button class="btn sm" data-act="roomClosed">Закрытый сброс: ${r.options?.closedDump ? 'вкл' : 'выкл'}</button></div>${g && !g.gameOver ? '<p class="tiny muted">Настройки применятся к следующей партии.</p>' : ''}` : ''}
+    <details style="margin-top:12px"><summary class="small">История партий: ${history.length}</summary>
+      ${history.length ? history.map(h=>`<div class="tiny muted" style="padding-top:6px">${esc(new Date(h.time).toLocaleDateString('ru-RU'))}: ${h.players.map(p=>`${esc(p.name)} — ${p.score} штрафн.${p.won ? ' 🏆' : ''}`).join(' · ')}</div>`).join('') : '<p class="tiny muted">Пока нет завершённых партий.</p>'}</details>
   </div>`;
 }
 
@@ -484,7 +441,7 @@ function finalBlock(g, f) {
     </div>`).join('')}
     <p class="tiny muted">Чем меньше штрафных — тем больше доля банка.</p>
     <div class="row" style="margin-top:6px">
-      <button class="btn primary grow" data-act="newTable">Новая партия</button>
+      <button class="btn primary grow" data-act="roomStart">Новая партия</button>
     </div>
   </div>`;
 }
@@ -495,7 +452,6 @@ function sheet(f) {
   let content = '';
   if (kind === 'rules') content = rulesSheet();
   if (kind === 'admin') content = adminSheet(f);
-  if (kind === 'start') content = startSheet(f);
   if (kind === 'invite') content = inviteSheet(f);
   return `<div class="overlay" data-act="closeSheet"><div class="sheet" data-kind="${esc(kind)}" onclick="event.stopPropagation()">${content}</div></div>`;
 }
@@ -564,42 +520,13 @@ function adminSheet(f) {
   </div>
   <div class="row wrap" style="gap:6px">
     <button class="btn sm danger" data-act="resetBot">Обнулить бота</button>
-    <button class="btn sm danger" data-act="resetClub">Сбросить клуб</button>
   </div>
   <p class="tiny muted" style="margin-top:10px">ID можно добавить и удалить на лету — деплой не нужен. Доступ есть только у людей из списка.</p>
   <button class="btn wide" style="margin-top:12px" data-act="closeSheet">Закрыть</button>`;
 }
 
-function startSheet(f) {
-  const others = f.players.filter((p) => p.id !== S.me && p.online);
-  const withFriends = S.startMode === 'online';
-  const opts = S.startOptions || f.options;
-  const count = 1 + (withFriends ? others.length : 0) + (withFriends ? Number(S.startWithBot) : 1);
-  return `<h2>Новая партия</h2>
-  <p class="small muted">Выберите, с кем играть. Счёт новой партии начнётся с нуля.</p>
-  <div class="row wrap" style="gap:8px;margin:12px 0">
-    <button class="btn ${!withFriends ? 'primary' : ''} grow" data-act="modeBot" aria-pressed="${!withFriends}">С Бруней</button>
-    <button class="btn ${withFriends ? 'primary' : ''} grow" data-act="modeOnline" aria-pressed="${withFriends}">Все онлайн</button>
-  </div>
-  <h4>За столом</h4>
-  <div class="seatopt sel"><div class="check">✓</div>${avatar({ name: myName(), photo: myPhoto() })}<div><b>${esc(myName())}</b><div class="tiny muted">вы</div></div></div>
-  ${withFriends ? others.map((p) => `<div class="seatopt sel"><div class="check">✓</div>${avatar(p)}<div><b>${esc(p.name)}</b><div class="tiny muted">онлайн</div></div></div>`).join('') : ''}
-  <div class="seatopt ${!withFriends || S.startWithBot ? 'sel' : ''}" ${withFriends ? 'data-act="toggleBot" role="button"' : ''}>
-    <div class="check">${!withFriends || S.startWithBot ? '✓' : ''}</div><div class="avatar">🐐</div><div><b>${esc(f.bot.name)}</b><div class="tiny muted">${withFriends ? 'нажмите, чтобы добавить или убрать' : 'бот'}</div></div>
-  </div>
-  ${withFriends && !others.length ? '<p class="small muted">Пока никого нет онлайн. Попросите друзей открыть игру в Telegram.</p>' : ''}
-  <p class="tiny muted">Игроков: ${count}. ${count < 2 ? 'Нужны хотя бы двое: включите бота или позовите друга.' : count > 4 ? 'Максимум четыре участника за столом.' : withFriends ? 'В этот стол попадут все, кто онлайн в момент раздачи.' : 'Вы и Бруня сыграете вдвоём.'}</p>
-  <h4>Настройки</h4>
-  <div class="switch"><span>4 конца (4 туза / 4 десятки)</span><div class="sw ${opts.fourEnds ? 'on' : ''}" data-act="opt" data-opt="fourEnds"></div></div>
-  <div class="switch"><span>Скидывать рубашкой вниз</span><div class="sw ${opts.closedDump ? 'on' : ''}" data-act="opt" data-opt="closedDump"></div></div>
-  <div class="row" style="margin-top:14px">
-    <button class="btn ghost" data-act="closeSheet">Отмена</button>
-    <button class="btn primary grow" data-act="startGame" ${count < 2 || count > 4 || S.busy ? 'disabled' : ''}>Раздать</button>
-  </div>`;
-}
-
 function inviteSheet(f) {
-  const url = 'https://t.me/Brunkozel_bot?startapp';
+  const url = `https://t.me/Brunkozel_bot?startapp=${encodeURIComponent('room_' + (f.room?.id || ''))}`;
   return `<h2>Позвать за стол</h2>
   <p class="small muted">Отправьте ссылку другу в Telegram. Войти смогут только люди из списка доступа.</p>
   <div class="field"><input id="invUrl" type="text" readonly value="${esc(url)}"><button class="btn primary sm" data-act="copyInv">Копировать</button></div>
@@ -664,35 +591,21 @@ async function onAction(act, el, ev) {
     case 'refresh': return api('state');
     case 'rules': S.sheet = 'rules'; return render();
     case 'admin': S.sheet = 'admin'; return render();
-    case 'startSheet':
-      if (g) return toast('Сначала доиграйте партию');
-      S.startMode = 'bot'; S.startWithBot = true; S.startOptions = { ...f.options };
-      S.sheet = 'start';
-      return render();
+    case 'createBotRoom': return api('createRoom', {bot:true});
+    case 'createWaitingRoom': return api('createRoom', {bot:false});
+    case 'joinRoom': return api('joinRoom', {room:el.dataset.id});
+    case 'leaveRoom':
+      if (g && !g.gameOver && g.mySeat >= 0 && !confirm('Выйти из комнаты? Ваши карты до конца партии будут разыгрываться автоматически.')) return;
+      return api('leaveRoom');
+    case 'deleteRoom':
+      if (!confirm('Удалить комнату, её партию и историю?')) return;
+      return api('deleteRoom');
+    case 'toggleRoomBot': return api('toggleBot');
+    case 'roomFour': return api('roomOptions', {fourEnds: !f.room.options.fourEnds});
+    case 'roomClosed': return api('roomOptions', {closedDump: !f.room.options.closedDump});
+    case 'roomStart': return api('start');
     case 'invite': S.sheet = 'invite'; return render();
     case 'closeSheet': S.sheet = null; S.selected = []; return render();
-    case 'modeBot': S.startMode = 'bot'; return render();
-    case 'modeOnline': S.startMode = 'online'; return render();
-    case 'toggleBot': S.startWithBot = !S.startWithBot; return render();
-    case 'opt': {
-      const key = el.dataset.opt;
-      if (!['fourEnds', 'closedDump'].includes(key)) return;
-      S.startOptions = { ...(S.startOptions || f.options), [key]: !(S.startOptions || f.options)[key] };
-      return render();
-    }
-    case 'startGame': {
-      if (S.busy) return;
-      S.busy = true;
-      try {
-        const r = await api('start', { mode: S.startMode, withBot: S.startWithBot, ...(S.startOptions || f.options) });
-        if (r.ok) { S.sheet = null; S.selected = []; render(); }
-        return r;
-      } finally { S.busy = false; }
-    }
-    case 'newTable':
-      S.startMode = 'bot'; S.startWithBot = true; S.startOptions = { ...f.options };
-      S.sheet = 'start';
-      return render();
     case 'lead': {
       if (!g) return;
       S.busy = true;
@@ -746,7 +659,7 @@ async function onAction(act, el, ev) {
       return;
     }
     case 'shareInv': {
-      const url = 'https://t.me/Brunkozel_bot?startapp';
+      const url = `https://t.me/Brunkozel_bot?startapp=${encodeURIComponent('room_' + (f.room?.id || ''))}`;
       const text = `Сыграем в буркозла? 🃏🐐`;
       if (tg && tg.openTelegramLink) {
         tg.openTelegramLink(`https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(text)}`);
@@ -809,6 +722,8 @@ async function boot() {
     return;
   }
   if (!hello.ok) return;
+  const startParam = tg.initDataUnsafe?.start_param || new URLSearchParams(location.search).get('tgWebAppStartParam') || '';
+  if (/^room_[a-z0-9]{1,32}$/i.test(startParam)) await api('joinRoom', {room:startParam.slice(5)});
   connect();
   // периодическое обновление на случай потери SSE
   const pull = async () => {
@@ -817,11 +732,12 @@ async function boot() {
       const r = await fetch('/api/frame', { headers: { authorization: `Bearer ${S.auth}` } });
       const j = await r.json();
       if (j.frame && j.frame.v >= S.ver) applyFrame(j.frame);
+      if (r.status === 401 || r.status === 403) S.auth = null;
       if (j.denied || j.error) showGate(j.denied || j.error);
       if (j.frame && j.frame.denied) showGate(j.frame.denied);
     } catch {}
   };
-  setInterval(() => { if (!document.hidden) pull(); }, 4000);
+  setInterval(() => { if (!document.hidden) pull(); }, 2500);
   document.addEventListener && document.addEventListener('visibilitychange', () => { if (!document.hidden) pull(); });
   window.addEventListener && window.addEventListener('focus', pull);
   // сброс выбора при смене хода

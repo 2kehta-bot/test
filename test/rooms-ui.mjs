@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+const source=fs.readFileSync(new URL('../public/app.js',import.meta.url),'utf8').replace(/\nboot\(\);\s*$/,'\n');
+const context=vm.createContext({window:{},document:{getElementById(){return null},querySelectorAll(){return []}},localStorage:{getItem(){return null},setItem(){}},setInterval(){},URLSearchParams,console});
+vm.runInContext(source,context);
+vm.runInContext(`S.me='1';`,context);
+const empty=vm.runInContext(`lobby({rooms:[]})`,context);
+assert.match(empty,/Пока нет комнат/); assert.match(empty,/Создать с Бруней/); assert.match(empty,/Создать комнату/);
+const list=vm.runInContext(`lobby({rooms:[{id:'abc',ownerName:'Иван',members:[{name:'Иван'}],botEnabled:true,phase:'playing',games:2}]})`,context);
+assert.match(list,/Иван/);assert.match(list,/идёт партия/);assert.match(list,/data-act="joinRoom"/);
+const guest=vm.runInContext(`roomPanel({room:{owner:'2',ownerName:'Иван',members:[{name:'Иван'}],botEnabled:true,history:[]},game:{mySeat:-1,gameOver:false,seats:[{isBot:true}]}})`,context);
+assert.match(guest,/наблюдатель/);assert.doesNotMatch(guest,/Удалить комнату/);
+const host=vm.runInContext(`roomPanel({room:{owner:'1',ownerName:'Я',members:[{name:'Я'}],botEnabled:false,history:[{time:1700000000000,players:[{name:'Я',score:0,won:true}]}]},game:null})`,context);
+assert.match(host,/Удалить комнату/);assert.match(host,/Добавить Бруню/);assert.match(host,/История партий: 1/);assert.match(host,/Начать партию/);
+console.log('Интерфейс комнат, наблюдателя, владельца и истории проверен');

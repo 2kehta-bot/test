@@ -6,13 +6,13 @@
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "test": "node test/engine.mjs",
+    "test": "node test/auth.mjs && node test/telegram.mjs && node test/engine.mjs && node test/multi-sim.mjs && node test/rooms.mjs && node test/rooms-ui.mjs && node test/ui-auth.mjs",
     "cards": "node tools/make_cards.mjs"
   },
   "devDependencies": {
     "wrangler": "^4.0.0"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=20.3.0"
   }
 }
