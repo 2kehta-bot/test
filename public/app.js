@@ -319,10 +319,7 @@ function table(g, f) {
     out.push(`<div class="turnline">
       <span class="dot"></span>
       <span>${isMyTurn ? '<b>Ваш ход</b>' : `Ходит <b>${esc(turnName)}</b>`}${g.current ? ' — бейте или сбрасывайте' : ' — заход'}</span>
-      <div class="spacer"></div>
-      <span class="tiny muted" id="clock"></span>
-    </div>
-    <div class="progress"><i id="clockbar" style="width:0%"></i></div>`);
+    </div>`);
   } else if (g.phase === 'dealEnd' || g.phase === 'over') {
     // ничего
   } else if (g.phase === 'combos') {
@@ -595,7 +592,7 @@ async function onAction(act, el, ev) {
     case 'createWaitingRoom': return api('createRoom', {bot:false});
     case 'joinRoom': return api('joinRoom', {room:el.dataset.id});
     case 'leaveRoom':
-      if (g && !g.gameOver && g.mySeat >= 0 && !confirm('Выйти из комнаты? Ваши карты до конца партии будут разыгрываться автоматически.')) return;
+      if (g && !g.gameOver && g.mySeat >= 0 && !confirm('Выйти из комнаты? Когда придёт ваша очередь, партия будет ждать вашего возвращения.')) return;
       return api('leaveRoom');
     case 'deleteRoom':
       if (!confirm('Удалить комнату, её партию и историю?')) return;
@@ -682,8 +679,8 @@ function tickProgress() {
   const g = f && f.game;
   if (!g) return;
   const now = Date.now();
-  const dl = g.phase === 'combos' ? g.comboDeadline : g.moveDeadline;
-  const total = g.phase === 'combos' ? 8000 : (g.turn === g.botSeat ? 1200 : 25000);
+  const dl = g.phase === 'combos' ? g.comboDeadline : 0;
+  const total = 8000;
   if (!dl) { el.textContent = ''; bar.style.width = '0%'; return; }
   const left = Math.max(0, dl - now);
   el.textContent = left > 0 ? `${(left / 1000).toFixed(0)} с` : '';

@@ -13,4 +13,7 @@ const guest=vm.runInContext(`roomPanel({room:{owner:'2',ownerName:'Иван',mem
 assert.match(guest,/наблюдатель/);assert.doesNotMatch(guest,/Удалить комнату/);
 const host=vm.runInContext(`roomPanel({room:{owner:'1',ownerName:'Я',members:[{name:'Я'}],botEnabled:false,history:[{time:1700000000000,players:[{name:'Я',score:0,won:true}]}]},game:null})`,context);
 assert.match(host,/Удалить комнату/);assert.match(host,/Добавить Бруню/);assert.match(host,/История партий: 1/);assert.match(host,/Начать партию/);
+const playSection=source.split("if (g.phase === 'play') {")[1].split("} else if (g.phase === 'dealEnd'")[0];
+assert.doesNotMatch(playSection,/id="clock"|id="clockbar"/, 'у хода нет таймера');
+assert.match(source,/партия будет ждать вашего возвращения/);
 console.log('Интерфейс комнат, наблюдателя, владельца и истории проверен');

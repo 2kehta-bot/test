@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { Club } from '../src/club.js';
 import { createGame, finishDeal, resolveCombos } from '../src/game.js';
-import { makeDeck } from '../src/cards.js';
+import { makeDeck, cardId } from '../src/cards.js';
 
 let persisted;
 const state={storage:{async get(){return persisted},async put(k,v){persisted=structuredClone(v)},async setAlarm(){},async deleteAlarm(){}}};
-const env={ADMIN_ID:'1',ALLOWED_IDS:'1,2,3',HUMAN_TURN_MS:'45000'};
+const env={ADMIN_ID:'1',ALLOWED_IDS:'1,2,3'};
 const c=new Club(state,env); c.schedule=async()=>{};
 const call=async(uid,action,body={})=>{
   const req=new Request('https://example.com/api/'+action,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({...body,uid})});
@@ -91,6 +91,37 @@ for (const [u,rid] of [['1',one],['2',two]]) {
 }
 await timers.tick();
 for (const room of timers.data.rooms) assert.ok(room.game.hands[1].length<4, 'бот сходил в каждой комнате');
+
+// Старый истёкший таймер человека не должен вызвать автоход даже после обновления и alarm.
+const waiting = new Club({storage:{async get(){},async put(){},async setAlarm(){throw new Error('человеку не нужен alarm')},async deleteAlarm(){}}},env);
+await waiting.load();
+waiting.action('hello',{name:'Игрок 1'},'1');
+const wrid=waiting.createRoom('1',true).roomId;
+const wr=waiting.data.rooms.find(r=>r.id===wrid);
+waiting.start(wr,'1',{}); resolveCombos(wr.game);
+const human=wr.game; human.turn=0; human.moveDeadline=Date.now()-60000; human.moveDeadlineFor='0:old';
+const before=structuredClone(human.hands[0]);
+assert.equal(waiting.frame('1').game.moveDeadline,0,'старый таймер человека не показывается');
+// На диске может остаться дедлайн старой версии, включая уже истёкший alarm.
+const saved=structuredClone(waiting.data);
+const reloaded=new Club({storage:{async get(){return structuredClone(saved)},async put(){},async setAlarm(){throw new Error('человеку не нужен alarm')},async deleteAlarm(){}}},env);
+await reloaded.alarm();
+assert.deepEqual(reloaded.data.rooms[0].game.hands[0],before,'после перезапуска устаревший alarm не делает ход');
+assert.equal(reloaded.data.rooms[0].game.turn,0);
+await waiting.alarm();
+assert.deepEqual(human.hands[0],before,'просроченный таймер не разыгрывает карты человека');
+assert.equal(human.turn,0); assert.equal(human.moveDeadline,0);
+assert.ok(!waiting.action('leaveRoom',{},'1').error);
+human.moveDeadline=Date.now()-60000;
+await waiting.alarm();
+assert.deepEqual(human.hands[0],before,'ушедший игрок также сохраняет бесконечное время');
+assert.equal(human.turn,0);
+assert.ok(!waiting.joinRoom('1',wrid).error);
+assert.equal(waiting.frame('1').game.mySeat,0,'игрок может вернуться и продолжить');
+const chosen=cardId(human.hands[0][0]);
+assert.ok(!waiting.action('lead',{cards:[chosen]},'1').error,'человек может ходить после ожидания');
+assert.equal(human.seats[human.turn].isBot,true);
+assert.ok(human.moveDeadline>Date.now(),'боту назначается автоматический ход');
 
 // Хранилище переживает перезапуск объекта.
 const again=new Club(state,env); await again.load();

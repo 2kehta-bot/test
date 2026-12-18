@@ -31,9 +31,9 @@ export class Club {
       const members = [...new Set(g.seats.filter(s => !s.isBot).map(s => String(s.id)))];
       const owner = String(g.hostId || members[0] || this.env.ADMIN_ID || '');
       if (g.phase === 'combos' && !g.comboDeadline) g.comboDeadline=Date.now()+8000;
-      if (g.phase === 'play' && !g.moveDeadline) g.moveDeadline=Date.now()+30000;
       this.data.rooms.push({ id:'legacy', owner, members, botEnabled:g.seats.some(s => s.isBot),
         options:{ ...OPTIONS, ...(old.options || {}) }, game:g, history:[], createdAt:Date.now() });
+      this.setDeadline(this.data.rooms[this.data.rooms.length - 1]);
     }
   }
   async save() { await this.state.storage.put('club', this.data); }
@@ -200,7 +200,9 @@ export class Club {
     if(g.phase==='combos' && !g.comboDeadline) g.comboDeadline=Date.now()+8000;
     if(g.phase==='play') {
       const k=`${g.turn}:${g.trickNo}:${g.current?.order?.length ?? 0}`;
-      if(g.moveDeadlineFor!==k || !g.moveDeadline) {g.moveDeadlineFor=k; g.moveDeadline=Date.now()+(g.seats[g.turn]?.isBot ? 1100 : Number(this.env.HUMAN_TURN_MS || 30000));}
+      if (g.seats[g.turn]?.isBot) {
+        if(g.moveDeadlineFor!==k || !g.moveDeadline) {g.moveDeadlineFor=k; g.moveDeadline=Date.now()+1100;}
+      } else { g.moveDeadline=0; g.moveDeadlineFor=null; }
     }
   }
   async schedule() {
@@ -208,7 +210,7 @@ export class Club {
     let earliest=Infinity;
     for(const r of this.data.rooms) { const g=r.game; if(!g) continue;
       if(g.phase==='combos' && g.comboDeadline) earliest=Math.min(earliest,g.comboDeadline);
-      if(g.phase==='play' && g.moveDeadline) earliest=Math.min(earliest,g.moveDeadline);
+      if(g.phase==='play' && g.seats[g.turn]?.isBot && g.moveDeadline) earliest=Math.min(earliest,g.moveDeadline);
     }
     if(!Number.isFinite(earliest)) { if(this.state.storage.deleteAlarm) await this.state.storage.deleteAlarm(); return; }
     const delay=Math.max(50,earliest-Date.now());
@@ -221,7 +223,7 @@ export class Club {
     for(const r of this.data.rooms) {
       const g=r.game; if(!g) continue;
       if(g.phase==='combos' && g.comboDeadline && Date.now()>=g.comboDeadline) {resolveCombos(g); changed=true;}
-      if(g.phase==='play' && g.moveDeadline && Date.now()>=g.moveDeadline) {
+      if(g.phase==='play' && g.seats[g.turn]?.isBot && g.moveDeadline && Date.now()>=g.moveDeadline) {
         const seat=g.turn, move=botMove(g,seat,{brain:this.data.bot.brain});
         if(move) {const res=move.kind==='lead'?lead(g,seat,move.ids):respond(g,seat,move.ids,move.kind);
           if(res.error) { const hand=g.hands[seat]; if(!g.current) {const opt=leadOptions(g,seat)[0]; if(opt) lead(g,seat,opt);}
@@ -249,7 +251,7 @@ export class Club {
       botEnabled:x.botEnabled,options:x.options,phase:x.game ? (x.game.gameOver?'over':'playing') : 'waiting', games:(x.history || []).length});
     const g=r?.game; const seat=g ? g.seats.findIndex(s=>String(s.id)===uid && !s.isBot) : -1;
     const game=g ? {...publicGame(g,seat),mySeat:seat,botSeat:(()=>{const i=g.seats.findIndex(s=>s.isBot);return i<0?null:i;})(),
-      hostId:g.hostId,moveDeadline:g.moveDeadline||0,comboDeadline:g.comboDeadline||0,
+      hostId:g.hostId,moveDeadline:g.seats[g.turn]?.isBot ? (g.moveDeadline||0) : 0,comboDeadline:g.comboDeadline||0,
       seats:g.seats.map(s=>({id:s.id,name:s.name,isBot:s.isBot,photo:this.player(String(s.id))?.photo||''}))} : null;
     return {v:this.data.version,me:uid,isAdmin:this.isAdmin(uid),allowedCount:this.allowedIds().length,
       allowed:this.isAdmin(uid)?this.allowedIds():undefined,players:this.data.players.filter(p=>this.can(String(p.id))).map(p=>({id:String(p.id),name:p.name,online:Date.now()-(p.lastSeen||0)<45000})),
